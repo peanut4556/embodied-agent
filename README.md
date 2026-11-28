@@ -584,6 +584,8 @@ embodied-agent/
 
 最新交付复核：[wheel 证据复核](docs/core-ci.md#下载后的-wheel-证据复核)，绑定 wheel 摘要、17 阶段记录和三份必需状态文件，已接入 CI；285 项核心测试本地通过。
 
+最新源码交付验收：[sdist 重建与隔离安装](docs/core-ci.md#源码分发包重建验收)，从源码归档离线重建 wheel 并执行 17 阶段验证；288 项核心测试本地通过。
+
 ## License
 
 Apache License 2.0。参见 [LICENSE](LICENSE)。

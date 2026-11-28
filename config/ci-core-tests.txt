@@ -42,3 +42,4 @@ test_core_ci_runner
 
 test_wheel_verification
 test_wheel_evidence
+test_sdist_verification

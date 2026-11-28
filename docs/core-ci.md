@@ -116,3 +116,20 @@ PYTHONPATH=src .venv/bin/python -m embodied_agent.wheel_evidence \
 退出 0 表示记录的一致性通过，1 表示摘要或阶段退出码不符，3 表示结构或 I/O 错误。输出 authenticated:false，scope 明确为 wheel 与状态文件完整性及阶段退出码。它不重算业务结果，不认证报告来源，也不能防止报告与产物被同时重写；有效 JSON 或正确哈希不等于设备状态真实。
 
 CI 已在安装验收后自动运行此检查，将结果保存为 wheel-evidence.json 并沿用产物上传。新增四项测试，285 项核心测试通过；本地旧验收产物与对应 wheel 也完成复核，云端执行仍待 push。
+
+## 源码分发包重建验收
+
+本轮进一步补齐前述尚未覆盖的 sdist 路径：CI 用 setuptools 构建 .tar.gz，再调用 scripts/verify_sdist.py 在仓库外临时目录重建 wheel。重建清除 PYTHONPATH/PYTHONHOME，使用 --no-index、--no-deps、--no-cache-dir、--no-build-isolation，避免网络依赖或缓存 wheel 掩盖源码包缺失文件。构建工具来自当前已固定的 CI 环境，不是完全隔离或位级可复现构建。
+
+```sh
+.venv/bin/python -c "from setuptools.build_meta import build_sdist; build_sdist('outputs/local-sdist')"
+.venv/bin/python scripts/verify_sdist.py \
+  --sdist outputs/local-sdist/embodied_agent-0.1.0.tar.gz \
+  --output outputs/local-sdist-check
+```
+
+输出目录必须不存在。重建必须得到唯一 wheel，随后复用已有的全新虚拟环境验证，运行 17 个安装、任务执行及校准恢复阶段。sdist-verification.json 保存源码包摘要、构建输出、失败信息及成功 wheel 摘要；wheels 和 installed-check 保存重建包与完整验收报告。所有结果由既有 CI 上传步骤归档。构建子进程超时 180 秒，安装验收子进程沿用 120 秒上限，整个 CI 作业仍受 15 分钟限制。
+
+本工具执行构建后端和安装包代码，只用于本仓库生成的可信源码包，不接受其为恶意归档沙箱。源码包重建成功不证明与直接 wheel 字节相同，也不证明所有可选模型/ROS 依赖完备。仍未发布 PyPI 或部署设备。磁盘不可写或强制终止可能无法保存完整报告。
+
+新增三项测试覆盖输入缺失、拒绝覆盖、失败构建和构建成功但没有 wheel。288 项核心测试本地通过，实际 sdist 重建及 17 阶段安装验收通过；云端仍待 push 后确认。

@@ -59,6 +59,13 @@ jobs:
           wheels=(outputs/ci/wheels/*.whl)
           test "${#wheels[@]}" -eq 1
           python -m embodied_agent.wheel_evidence --directory outputs/ci/wheel-check --wheel "${wheels[0]}" > outputs/ci/wheel-evidence.json
+      - name: Build source distribution
+        run: python -c "from setuptools.build_meta import build_sdist; build_sdist('outputs/ci/sdist')" 2>&1 | tee outputs/ci/sdist-build.log
+      - name: Rebuild and verify source distribution
+        run: |
+          archives=(outputs/ci/sdist/*.tar.gz)
+          test "${#archives[@]}" -eq 1
+          python scripts/verify_sdist.py --sdist "${archives[0]}" --output outputs/ci/sdist-check 2>&1 | tee outputs/ci/sdist-check.log
       - name: Publish test summary
         if: always()
         run: |
