@@ -100,3 +100,19 @@ Wheel 验证进一步增加五个真实子进程阶段：创建 quarantine 预�
 预算、计划和回执摘要随 wheel-verification.json 保存，失败时尽可能保留现场。这验证的是已安装包的模块入口、持久化兼容性和维护流程，不是实机耗时覆盖率，也没有执行校准后新的机械臂任务。重复校准的退出码在此检查，详细 StaleRecalibration 原因由原维护专项测试覆盖。
 
 新增两项合同测试，包含资格失败、预览意外写入、恢复修改回执和缺失前序回执的拒绝场景。281 项核心测试本地通过，重新构建的 wheel 在干净虚拟环境完成 17 阶段验收。现有 CI 自动调用扩展后的验证脚本，无需新增部署权限；云端结果仍待 push 后确认。
+
+## 下载后的 wheel 证据复核
+
+新增只读命令，不解压、不安装、不执行 wheel：
+
+```sh
+PYTHONPATH=src .venv/bin/python -m embodied_agent.wheel_evidence \
+  --directory outputs/ci/wheel-check \
+  --wheel outputs/ci/wheels/embodied_agent-0.1.0-py3-none-any.whl
+```
+
+它检查固定 17 阶段顺序及退出码、预算/恢复计划/固定操作回执三份必需产物，以及显式提供 wheel 的 SHA-256。wheel 允许重命名，以内容摘要匹配。报告缺少阶段或产物清单、额外路径、符号链接会拒绝；文件缺失或内容变化分别标记 missing/changed。报告和每份状态文件最多 1 MiB，wheel 流式读取且上限 128 MiB。对停止写入的归档使用，不保证恶意并发改写下的安全。
+
+退出 0 表示记录的一致性通过，1 表示摘要或阶段退出码不符，3 表示结构或 I/O 错误。输出 authenticated:false，scope 明确为 wheel 与状态文件完整性及阶段退出码。它不重算业务结果，不认证报告来源，也不能防止报告与产物被同时重写；有效 JSON 或正确哈希不等于设备状态真实。
+
+CI 已在安装验收后自动运行此检查，将结果保存为 wheel-evidence.json 并沿用产物上传。新增四项测试，285 项核心测试通过；本地旧验收产物与对应 wheel 也完成复核，云端执行仍待 push。

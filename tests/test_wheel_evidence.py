@@ -1,0 +1,79 @@
+import hashlib
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from embodied_agent.wheel_evidence import ARTIFACTS, STAGES, verify
+
+
+class WheelEvidenceTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.wheel = self.root / "fixture.whl"
+        self.wheel.write_bytes(b"fixture")
+        self.report = {
+            "passed": True,
+            "wheel": self.wheel.name,
+            "wheel_sha256": hashlib.sha256(b"fixture").hexdigest(),
+            "managed_artifact_sha256": {},
+            "steps": [],
+        }
+        for name in ARTIFACTS:
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"{}")
+            self.report["managed_artifact_sha256"][name] = hashlib.sha256(b"{}").hexdigest()
+        for name in STAGES:
+            code = 3 if name in ("conflicting-task", "installed-reject-repeat-recovery") else 0
+            self.report["steps"].append(
+                {
+                    "name": name,
+                    "exit_code": code,
+                    "expected_exit_code": code,
+                    "stdout": "",
+                    "stderr": "",
+                }
+            )
+        self.write()
+
+    def write(self):
+        (self.root / "wheel-verification.json").write_text(json.dumps(self.report))
+
+    def test_valid_and_wrong_wheel(self):
+        self.assertTrue(verify(self.root, self.wheel)["verified"])
+        self.wheel.write_bytes(b"changed")
+        self.assertFalse(verify(self.root, self.wheel)["wheel_matches"])
+
+    def test_missing_and_changed_artifacts(self):
+        (self.root / "managed-state/budget.json").unlink()
+        (self.root / "managed-state/recovery-plan.json").write_text("changed")
+        result = verify(self.root, self.wheel)
+        self.assertFalse(result["verified"])
+        self.assertEqual(
+            {r["status"] for r in result["artifacts"]}, {"matched", "changed", "missing"}
+        )
+
+    def test_unexpected_paths_and_symlinks_rejected(self):
+        self.report["managed_artifact_sha256"]["../escape"] = "0" * 64
+        self.write()
+        with self.assertRaises(ValueError):
+            verify(self.root, self.wheel)
+        del self.report["managed_artifact_sha256"]["../escape"]
+        self.write()
+        path = self.root / "managed-state/budget.json"
+        path.unlink()
+        path.symlink_to(self.wheel)
+        with self.assertRaises(ValueError):
+            verify(self.root, self.wheel)
+
+    def test_wrong_stage_code_and_missing_stage(self):
+        self.report["steps"][0]["exit_code"] = 1
+        self.write()
+        self.assertEqual(verify(self.root, self.wheel)["stage_issues"], ["install"])
+        self.report["steps"].pop()
+        self.write()
+        with self.assertRaises(ValueError):
+            verify(self.root, self.wheel)

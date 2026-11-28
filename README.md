@@ -582,6 +582,8 @@ embodied-agent/
 
 最新安装恢复验收：[漂移与批量校准恢复](docs/core-ci.md#安装后的漂移与校准恢复)，隔离 wheel 验证诊断、预览、恢复和回执不变性，17 阶段验收通过；281 项核心测试本地通过。
 
+最新交付复核：[wheel 证据复核](docs/core-ci.md#下载后的-wheel-证据复核)，绑定 wheel 摘要、17 阶段记录和三份必需状态文件，已接入 CI；285 项核心测试本地通过。
+
 ## License
 
 Apache License 2.0。参见 [LICENSE](LICENSE)。

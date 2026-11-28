@@ -41,3 +41,4 @@ test_recovery_json
 test_core_ci_runner
 
 test_wheel_verification
+test_wheel_evidence

@@ -54,6 +54,11 @@ jobs:
           wheels=(outputs/ci/wheels/*.whl)
           test "${#wheels[@]}" -eq 1
           python scripts/verify_wheel.py --wheel "${wheels[0]}" --output outputs/ci/wheel-check 2>&1 | tee outputs/ci/wheel-check.log
+      - name: Verify wheel evidence
+        run: |
+          wheels=(outputs/ci/wheels/*.whl)
+          test "${#wheels[@]}" -eq 1
+          python -m embodied_agent.wheel_evidence --directory outputs/ci/wheel-check --wheel "${wheels[0]}" > outputs/ci/wheel-evidence.json
       - name: Publish test summary
         if: always()
         run: |
