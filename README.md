@@ -586,6 +586,8 @@ embodied-agent/
 
 最新源码交付验收：[sdist 重建与隔离安装](docs/core-ci.md#源码分发包重建验收)，从源码归档离线重建 wheel 并执行 17 阶段验证；288 项核心测试本地通过。
 
+最新构建一致性：[两条路径的 wheel 内容比较](docs/core-ci.md#两条构建路径的内容一致性)，直接与 sdist 重建 wheel 的 150 个文件内容一致；292 项核心测试本地通过。
+
 ## License
 
 Apache License 2.0。参见 [LICENSE](LICENSE)。

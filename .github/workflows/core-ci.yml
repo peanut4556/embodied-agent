@@ -66,6 +66,13 @@ jobs:
           archives=(outputs/ci/sdist/*.tar.gz)
           test "${#archives[@]}" -eq 1
           python scripts/verify_sdist.py --sdist "${archives[0]}" --output outputs/ci/sdist-check 2>&1 | tee outputs/ci/sdist-check.log
+      - name: Compare direct and rebuilt wheel payloads
+        run: |
+          direct=(outputs/ci/wheels/*.whl)
+          rebuilt=(outputs/ci/sdist-check/wheels/*.whl)
+          test "${#direct[@]}" -eq 1
+          test "${#rebuilt[@]}" -eq 1
+          python -m embodied_agent.wheel_comparison --reference "${direct[0]}" --rebuilt "${rebuilt[0]}" > outputs/ci/wheel-comparison.json
       - name: Publish test summary
         if: always()
         run: |
