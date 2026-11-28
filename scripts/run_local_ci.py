@@ -1,0 +1,189 @@
+"""Run the core CI stages locally, preserving logs and stopping at first failure."""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+
+def run(output):
+    root = Path(__file__).resolve().parents[1]
+    output = Path(output).resolve()
+    output.mkdir(parents=True, exist_ok=False)
+    env = dict(
+        os.environ,
+        PYTHONPATH=os.pathsep.join(str(root / p) for p in ("src", ".", "tests", "tests/physics")),
+        PYTHONUNBUFFERED="1",
+    )
+    python = sys.executable
+    records = []
+    report = {"passed": False, "python": sys.version, "stages": records}
+
+    def stage(name, args):
+        log = output / (name + ".log")
+        row = {"name": name, "command": [str(a) for a in args], "log": log.name}
+        records.append(row)
+        try:
+            with log.open("w") as stream:
+                child = subprocess.run(
+                    row["command"],
+                    cwd=root,
+                    env=env,
+                    stdout=stream,
+                    stderr=subprocess.STDOUT,
+                    timeout=300,
+                    check=False,
+                )
+            row["exit_code"] = child.returncode
+            if child.returncode:
+                raise RuntimeError(f"{name} failed")
+        except subprocess.TimeoutExpired:
+            row["timed_out"] = True
+            raise
+
+    def wheel(directory):
+        paths = list(directory.glob("*.whl"))
+        if len(paths) != 1:
+            raise ValueError("expected exactly one wheel")
+        return paths[0]
+
+    try:
+        stage("lint", [python, "-m", "ruff", "check", "src/embodied_agent", "scripts", "tests"])
+        stage(
+            "format",
+            [python, "-m", "ruff", "format", "--check", "src/embodied_agent", "scripts", "tests"],
+        )
+        stage("tests", [python, "scripts/run_core_ci.py", "--output", output / "test-results"])
+        stage(
+            "lifecycle",
+            [
+                python,
+                "scripts/validate_recalibration_lifecycle.py",
+                "--output",
+                output / "lifecycle",
+            ],
+        )
+        stage(
+            "evidence",
+            [
+                python,
+                "-m",
+                "embodied_agent.recalibration_evidence",
+                "--directory",
+                output / "lifecycle",
+                "--source-root",
+                root,
+                "--check-stage-results",
+            ],
+        )
+        # JSON-only stdout is retained as a report as well as in the stage log.
+        (output / "verification.json").write_bytes((output / "evidence.log").read_bytes())
+        stage(
+            "build",
+            [
+                python,
+                "-m",
+                "pip",
+                "wheel",
+                "--no-deps",
+                "--no-build-isolation",
+                "--wheel-dir",
+                output / "wheels",
+                ".",
+            ],
+        )
+        direct = wheel(output / "wheels")
+        stage(
+            "wheel-check",
+            [
+                python,
+                "scripts/verify_wheel.py",
+                "--wheel",
+                direct,
+                "--output",
+                output / "wheel-check",
+            ],
+        )
+        stage(
+            "wheel-evidence",
+            [
+                python,
+                "-m",
+                "embodied_agent.wheel_evidence",
+                "--wheel",
+                direct,
+                "--directory",
+                output / "wheel-check",
+            ],
+        )
+        (output / "wheel-evidence.json").write_bytes((output / "wheel-evidence.log").read_bytes())
+        stage(
+            "sdist-build",
+            [
+                python,
+                "-c",
+                "import sys; from setuptools.build_meta import build_sdist; build_sdist(sys.argv[1])",
+                output / "sdist",
+            ],
+        )
+        archives = list((output / "sdist").glob("*.tar.gz"))
+        if len(archives) != 1:
+            raise ValueError("expected exactly one source archive")
+        stage(
+            "sdist-check",
+            [
+                python,
+                "scripts/verify_sdist.py",
+                "--sdist",
+                archives[0],
+                "--output",
+                output / "sdist-check",
+            ],
+        )
+        stage(
+            "wheel-comparison",
+            [
+                python,
+                "-m",
+                "embodied_agent.wheel_comparison",
+                "--reference",
+                direct,
+                "--rebuilt",
+                wheel(output / "sdist-check/wheels"),
+            ],
+        )
+        (output / "wheel-comparison.json").write_bytes(
+            (output / "wheel-comparison.log").read_bytes()
+        )
+        report["passed"] = True
+    except Exception as exc:  # noqa: BLE001 - persist failures for local CI callers
+        report["failure"] = {"type": type(exc).__name__, "message": str(exc)}
+    finally:
+        try:
+            stage(
+                "overview",
+                [
+                    python,
+                    "scripts/summarize_ci.py",
+                    "--directory",
+                    output,
+                    "--job-status",
+                    "success" if report["passed"] else "failure",
+                ],
+            )
+        except Exception as exc:  # noqa: BLE001 - preserve earlier stage failure
+            report["passed"] = False
+            report["summary_failure"] = {"type": type(exc).__name__, "message": str(exc)}
+        (output / "local-ci.json").write_text(json.dumps(report, indent=2) + "\n")
+    return report
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", required=True)
+    args = parser.parse_args()
+    result = run(args.output)
+    print(json.dumps({"passed": result["passed"], "stages": len(result["stages"])}))
+    raise SystemExit(0 if result["passed"] else 1)

@@ -592,6 +592,8 @@ embodied-agent/
 
 最新 CI 总览：[分阶段结果展示](docs/core-ci.md#ci-分阶段总览)，区分通过、失败、缺失和损坏报告，保留作业实际状态；299 项核心测试本地通过。
 
+最新本地 CI：[一键复现关键阶段](docs/core-ci.md#本地一键复现关键-ci-阶段)，统一执行并保留失败阶段与日志，12 阶段完整运行通过；302 项核心测试本地通过。
+
 ## License
 
 Apache License 2.0。参见 [LICENSE](LICENSE)。

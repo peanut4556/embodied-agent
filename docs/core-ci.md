@@ -173,3 +173,20 @@ job_status_before_summary 单独保存摘要步骤开始前的 GitHub 作业状�
 脚本写入 overview.json 但不改写源报告，允许重新生成总览。取消/强制终止、checkout 或 Python 初始化失败时摘要步骤本身也可能无法运行；日志和上传遵循 Actions 的实际执行状态，不承诺所有故障都有产物。
 
 新增四项测试覆盖报告缺失、报告全通过但作业失败、运行器错误覆盖成功、非法/重复字段及 false 标记。当前 299 项核心测试本地通过，工作流 YAML 校验通过，实际云端页面仍待 push 后确认。
+
+## 本地一键复现关键 CI 阶段
+
+```sh
+.venv/bin/python -m pip install -r requirements/ci.txt
+.venv/bin/python scripts/run_local_ci.py --output outputs/local-ci-new
+```
+
+新增编排器依次执行 lint、format、核心回归、维护整链、维护证据复核、直接 wheel 构建、隔离安装、wheel 证据复核、sdist 构建、源码包重建安装、两条路径内容比较，最后生成总览，共 12 个阶段。复用现有脚本，不自动安装依赖或修改源码。必须在已有 Python 3.12 构建环境中运行，准备好 pip 及 requirements/ci.txt 的工具。
+
+输出目录必须是新目录。每阶段单独保存日志，local-ci.json 记录解释器版本、实际命令、退出码或超时标记；overview.log 为可阅读总览，overview.json 和各专项报告使用与云端相同的结构。第一项失败后停止后续业务阶段，仍尝试生成总览，避免后续构建掩盖原始错误。总览自身失败也不能把运行标记为成功。成功退出 0，阶段或汇总失败退出 1；参数或输出目录错误在启动阶段直接报错。
+
+每个阶段最多 300 秒，内部子命令继续保留自己的超时。该限制不是完整进程树的强制终止或硬实时保证，强制杀进程、磁盘故障仍可能留下不完整报告。本地输出含绝对路径和命令参数，只对本仓库受信任工作区使用。
+
+这是关键步骤复现，不是 GitHub 托管环境模拟：不模拟 checkout、缓存、令牌权限、artifact 上传、取消机制和 Actions 页面，也没有 Linux 容器隔离。本地通过不能替代 push 后的云端结果。
+
+新增三项测试覆盖首阶段失败后停止并汇总、超时与汇总失败、旧目录不覆盖。本轮实际执行 outputs/evaluations/local-ci-v1，12 阶段全部通过，核心回归 302 项通过，直接 wheel 与 sdist 重建 wheel 都完成 17 阶段安装验收；两种包内容比较通过。原始结果在本地 outputs 下，不随 Git 提交。
