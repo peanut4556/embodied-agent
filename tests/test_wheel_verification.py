@@ -140,3 +140,38 @@ class WheelVerificationTests(unittest.TestCase):
             state = Path(directory)
             with self.assertRaisesRegex(AssertionError, "receipt missing"):
                 verify_installed_recovery(self.recovery_fixture(state), "python", state, state)
+
+    def test_recovered_task_requires_new_execution_and_preserves_old_receipt(self):
+        from scripts.verify_wheel import verify_recovered_task
+
+        for fault in (None, "old-reexecuted", "new-failed", "old-overwritten"):
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "budget.json").write_text("{}")
+                receipts = root / "budget.json.operations"
+                receipts.mkdir()
+                (receipts / "old.json").write_text("old")
+
+                def run(name, args, cwd, fault=fault, receipts=receipts):
+                    if name == "old-task-after-recovery":
+                        return json.dumps({"operation": {"replayed": fault != "old-reexecuted"}})
+                    if name == "new-task-after-recovery":
+                        (receipts / "new.json").write_text("new")
+                        if fault == "old-overwritten":
+                            (receipts / "old.json").write_text("changed")
+                        return json.dumps(
+                            {
+                                "success": fault != "new-failed",
+                                "completed_steps": 4,
+                                "operation": {"replayed": False},
+                            }
+                        )
+                    if name == "new-task-replay":
+                        return json.dumps({"operation": {"replayed": True}})
+                    return json.dumps({"revision": 2, "degraded": []})
+
+                if fault:
+                    with self.assertRaises(AssertionError):
+                        verify_recovered_task(run, "python", root, root)
+                else:
+                    verify_recovered_task(run, "python", root, root)

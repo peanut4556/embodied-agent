@@ -77,3 +77,31 @@ class WheelEvidenceTests(unittest.TestCase):
         self.write()
         with self.assertRaises(ValueError):
             verify(self.root, self.wheel)
+
+    def test_new_scenario_requires_additional_stages_and_receipt(self):
+        self.report["scenario"] = "recovered-task-v2"
+        self.write()
+        with self.assertRaises(ValueError):
+            verify(self.root, self.wheel)
+        receipt = (
+            "managed-state/budget.json.operations/"
+            + hashlib.sha256(b"installed-task-2").hexdigest()
+            + ".json"
+        )
+        (self.root / receipt).write_bytes(b"{}")
+        self.report["managed_artifact_sha256"][receipt] = hashlib.sha256(b"{}").hexdigest()
+        for name in (
+            "old-task-after-recovery",
+            "new-task-after-recovery",
+            "new-task-replay",
+            "post-recovery-budget",
+        ):
+            self.report["steps"].append(
+                {"name": name, "exit_code": 0, "expected_exit_code": 0, "stdout": "", "stderr": ""}
+            )
+        self.write()
+        self.assertTrue(verify(self.root, self.wheel)["verified"])
+        self.report["scenario"] = "unknown"
+        self.write()
+        with self.assertRaises(ValueError):
+            verify(self.root, self.wheel)

@@ -44,22 +44,48 @@ def verify(directory, wheel):
         raise ValueError("report must be a regular non-symlink file")
     raw = _read(path)
     report = parse_recovery_json(raw.decode("utf-8"))
-    fields(report, "passed wheel wheel_sha256 steps managed_artifact_sha256")
+    extended = "scenario" in report
+    fields(
+        report,
+        "passed wheel wheel_sha256 steps managed_artifact_sha256"
+        + (" scenario" if extended else ""),
+    )
+    if extended and report["scenario"] != "recovered-task-v2":
+        raise ValueError("unknown wheel scenario")
+    stages_expected = STAGES + (
+        (
+            "old-task-after-recovery",
+            "new-task-after-recovery",
+            "new-task-replay",
+            "post-recovery-budget",
+        )
+        if extended
+        else ()
+    )
+    artifacts_expected = ARTIFACTS | (
+        {
+            "managed-state/budget.json.operations/"
+            + hashlib.sha256(b"installed-task-2").hexdigest()
+            + ".json"
+        }
+        if extended
+        else set()
+    )
     if type(report["passed"]) is not bool:
         raise TypeError("passed must be boolean")
     digest(report["wheel_sha256"])
     if not isinstance(report["wheel"], str) or Path(report["wheel"]).name != report["wheel"]:
         raise ValueError("invalid wheel name")
     manifest = report["managed_artifact_sha256"]
-    if not isinstance(manifest, dict) or set(manifest) != ARTIFACTS:
+    if not isinstance(manifest, dict) or set(manifest) != artifacts_expected:
         raise ValueError("incomplete or unexpected managed artifacts")
     for checksum in manifest.values():
         digest(checksum)
     stages = report["steps"]
-    if not isinstance(stages, list) or len(stages) != len(STAGES):
+    if not isinstance(stages, list) or len(stages) != len(stages_expected):
         raise ValueError("incomplete wheel acceptance")
     issues = []
-    for row, name in zip(stages, STAGES, strict=True):
+    for row, name in zip(stages, stages_expected, strict=True):
         fields(row, "name exit_code expected_exit_code stdout stderr")
         if (
             row["name"] != name

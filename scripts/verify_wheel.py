@@ -153,6 +153,55 @@ save_budget(budget, sys.argv[1])
         raise AssertionError("recovery modified receipts or repeated apply changed budget")
 
 
+def verify_recovered_task(run, python, cwd, state_dir):
+    state = state_dir / "budget.json"
+    old = {p: p.read_bytes() for p in state_dir.glob("*.operations/*.json")}
+    args = [
+        python,
+        "-I",
+        "-m",
+        "embodied_agent",
+        "red block box",
+        "--json",
+        "--budget-checkpoint",
+        state,
+        "--task-timeout",
+        "5",
+        "--operation-id",
+    ]
+    saved = state.read_bytes()
+    replay = json.loads(run("old-task-after-recovery", [*args, "installed-task-1"], cwd))
+    if replay.get("operation", {}).get("replayed") is not True or saved != state.read_bytes():
+        raise AssertionError("old task was reexecuted after recovery")
+    fresh = json.loads(run("new-task-after-recovery", [*args, "installed-task-2"], cwd))
+    if (
+        fresh.get("success") is not True
+        or fresh.get("completed_steps") != 4
+        or fresh.get("operation", {}).get("replayed") is not False
+    ):
+        raise AssertionError("new task failed after recovery")
+    receipts = {p: p.read_bytes() for p in state_dir.glob("*.operations/*.json")}
+    if len(receipts) != len(old) + 1 or any(receipts.get(p) != data for p, data in old.items()):
+        raise AssertionError("new task did not preserve old receipts and add exactly one")
+    saved = state.read_bytes()
+    duplicate = json.loads(run("new-task-replay", [*args, "installed-task-2"], cwd))
+    if duplicate.get("operation", {}).get("replayed") is not True:
+        raise AssertionError("new task duplicate was not replayed")
+    budget = json.loads(
+        run(
+            "post-recovery-budget",
+            [python, "-I", "-m", "embodied_agent.budget_checkpoint", state],
+            cwd,
+        )
+    )
+    if budget.get("revision") != 2 or budget.get("degraded") != []:
+        raise AssertionError("recovered task lost calibration or degraded budget")
+    if saved != state.read_bytes() or receipts != {
+        p: p.read_bytes() for p in state_dir.glob("*.operations/*.json")
+    }:
+        raise AssertionError("new task replay changed persisted state")
+
+
 def verify(wheel, output):
     wheel = Path(wheel).resolve()
     if not wheel.is_file() or wheel.suffix != ".whl":
@@ -161,6 +210,7 @@ def verify(wheel, output):
     output.mkdir(parents=True, exist_ok=False)
     report = {
         "passed": False,
+        "scenario": "recovered-task-v2",
         "wheel": wheel.name,
         "wheel_sha256": hashlib.sha256(wheel.read_bytes()).hexdigest(),
         "steps": [],
@@ -230,6 +280,7 @@ print('Installed package and tabletop asset verified')
                 raise AssertionError("installed mock task did not complete four steps")
             verify_managed_task(run, python, root, output / "managed-state")
             verify_installed_recovery(run, python, root, output / "managed-state")
+            verify_recovered_task(run, python, root, output / "managed-state")
             report["passed"] = True
     except Exception as exc:
         report["failure"] = {"type": type(exc).__name__, "message": str(exc)}
