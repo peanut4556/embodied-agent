@@ -594,6 +594,8 @@ embodied-agent/
 
 最新本地 CI：[一键复现关键阶段](docs/core-ci.md#本地一键复现关键-ci-阶段)，统一执行并保留失败阶段与日志，12 阶段完整运行通过；302 项核心测试本地通过。
 
+最新本地 CI 清理：[超时进程组回收](docs/core-ci.md#超时后的进程组清理)，覆盖父进程退出后仍忽略终止信号的同组子进程；304 项核心测试本地通过。
+
 ## License
 
 Apache License 2.0。参见 [LICENSE](LICENSE)。

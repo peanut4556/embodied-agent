@@ -3,9 +3,46 @@
 import argparse
 import json
 import os
+import signal
 import subprocess
 import sys
 from pathlib import Path
+
+
+def run_logged(args, *, cwd, env, stdout, timeout=300):
+    """Bound a stage and clean its POSIX process group on timeout/interruption."""
+    grouped = os.name == "posix"
+    process = subprocess.Popen(
+        args, cwd=cwd, env=env, stdout=stdout, stderr=subprocess.STDOUT, start_new_session=grouped
+    )
+    try:
+        code = process.wait(timeout=timeout)
+        return subprocess.CompletedProcess(args, code)
+    except BaseException:
+        # Cleanup also applies to Ctrl-C; never swallow the original interruption.
+        try:
+            if grouped:
+                try:
+                    os.killpg(process.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+            else:
+                process.terminate()
+            try:
+                process.wait(timeout=0.5)
+            except subprocess.TimeoutExpired:
+                pass
+        finally:
+            if grouped:
+                # The parent may have exited while a descendant ignored SIGTERM.
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            elif process.poll() is None:
+                process.kill()
+            process.wait()
+        raise
 
 
 def run(output):
@@ -27,20 +64,19 @@ def run(output):
         records.append(row)
         try:
             with log.open("w") as stream:
-                child = subprocess.run(
+                child = run_logged(
                     row["command"],
                     cwd=root,
                     env=env,
                     stdout=stream,
-                    stderr=subprocess.STDOUT,
                     timeout=300,
-                    check=False,
                 )
             row["exit_code"] = child.returncode
             if child.returncode:
                 raise RuntimeError(f"{name} failed")
         except subprocess.TimeoutExpired:
             row["timed_out"] = True
+            row["cleanup_scope"] = "posix_process_group" if os.name == "posix" else "direct_process"
             raise
 
     def wheel(directory):
