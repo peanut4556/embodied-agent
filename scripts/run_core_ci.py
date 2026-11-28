@@ -1,8 +1,11 @@
 """Run the explicit CI test manifest and persist structured unittest outcomes."""
 
 import argparse
+import hashlib
+import html
 import json
 import re
+import sys
 import time
 import traceback
 import unittest
@@ -10,10 +13,11 @@ from pathlib import Path
 
 
 def load_suite(manifest):
-    with Path(manifest).open() as stream:
-        raw = stream.read(65537)
-    if len(raw) > 65536:
-        raise ValueError("manifest exceeds 64 KiB character limit")
+    with Path(manifest).open("rb") as stream:
+        data = stream.read(65537)
+    raw = data.decode("utf-8")
+    if len(data) > 65536:
+        raise ValueError("manifest exceeds 64 KiB byte limit")
     names = raw.split()
     if (
         not names
@@ -24,14 +28,39 @@ def load_suite(manifest):
         raise ValueError("manifest requires unique test module names")
     loader = unittest.TestLoader()
     suite = unittest.TestSuite()
+    inventory = []
     for name in names:
         module_suite = loader.loadTestsFromName(name)
         if loader.errors:
             raise ValueError(f"module could not be loaded: {name}\n" + "\n".join(loader.errors))
         if module_suite.countTestCases() == 0:
             raise ValueError(f"module contains no test cases: {name}")
+        inventory.append({"module": name, "test_count": module_suite.countTestCases()})
         suite.addTests(module_suite)
+    suite.ci_inventory = {
+        "schema": 1,
+        "manifest_sha256": hashlib.sha256(data).hexdigest(),
+        "python": sys.version,
+        "modules": inventory,
+        "planned_tests": suite.countTestCases(),
+    }
     return suite
+
+
+class TimedResult(unittest.TextTestResult):
+    """Time each top-level test, including setup/teardown and its subtests."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.timings = []
+
+    def startTest(self, test):
+        super().startTest(test)
+        self._started_at = time.monotonic()
+
+    def stopTest(self, test):
+        self.timings.append({"test": test.id(), "duration_s": time.monotonic() - self._started_at})
+        super().stopTest(test)
 
 
 def run_suite(suite, output):
@@ -42,7 +71,7 @@ def run_suite(suite, output):
 
 def _run_suite(suite, output):
     started = time.monotonic()
-    result = unittest.TextTestRunner(verbosity=2).run(suite)
+    result = unittest.TextTestRunner(verbosity=2, resultclass=TimedResult).run(suite)
     report = {
         "schema": 1,
         "successful": result.wasSuccessful(),
@@ -55,6 +84,8 @@ def _run_suite(suite, output):
             {"test": t.id(), "traceback": trace} for t, trace in result.expectedFailures
         ],
         "unexpected_successes": [t.id() for t in result.unexpectedSuccesses],
+        "test_timings": result.timings,
+        "slowest_tests": sorted(result.timings, key=lambda r: (-r["duration_s"], r["test"]))[:10],
     }
     (output / "tests.json").write_text(json.dumps(report, indent=2) + "\n")
     lines = [
@@ -70,6 +101,9 @@ def _run_suite(suite, output):
         "",
         "Detailed test identifiers and tracebacks are in the tests.json artifact.",
     ]
+    lines.extend(["", "### Slowest completed tests", ""])
+    for row in report["slowest_tests"]:
+        lines.append(f"- {row['duration_s']:.3f} s — <code>{html.escape(row['test'])}</code>")
     (output / "summary.md").write_text("\n".join(lines) + "\n")
     return report
 
@@ -81,6 +115,7 @@ def run_manifest(manifest, output):
     phase = "load"
     try:
         suite = load_suite(manifest)
+        (output / "test-inventory.json").write_text(json.dumps(suite.ci_inventory, indent=2) + "\n")
         phase = "execute_or_report"
         return 0 if _run_suite(suite, output)["successful"] else 1
     except Exception as exc:  # noqa: BLE001 - runner boundary records all ordinary failures

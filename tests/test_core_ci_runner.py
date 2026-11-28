@@ -139,3 +139,42 @@ class CoreRunnerTests(unittest.TestCase):
             path.write_text(" " * 65537)
             with self.assertRaises(ValueError):
                 load_suite(path)
+
+    def test_timings_include_failures_and_subtests_once(self):
+        class Case(unittest.TestCase):
+            def test_subtests(self):
+                for value in (1, 2):
+                    with self.subTest(value=value):
+                        self.fail("fixture")
+
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stderr(io.StringIO()):
+            report = run_suite(
+                unittest.defaultTestLoader.loadTestsFromTestCase(Case), Path(directory) / "out"
+            )
+            self.assertEqual(len(report["failures"]), 2)
+            self.assertEqual(len(report["test_timings"]), 1)
+            self.assertGreaterEqual(report["test_timings"][0]["duration_s"], 0)
+            self.assertEqual(report["slowest_tests"], report["test_timings"])
+
+    def test_inventory_binds_manifest_and_module_counts(self):
+        import hashlib
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "manifest"
+            data = b"test_runtime\n"
+            path.write_bytes(data)
+            suite = load_suite(path)
+            inventory = suite.ci_inventory
+            self.assertEqual(inventory["manifest_sha256"], hashlib.sha256(data).hexdigest())
+            self.assertEqual(inventory["planned_tests"], suite.countTestCases())
+            self.assertEqual(inventory["modules"][0]["module"], "test_runtime")
+            self.assertEqual(inventory["modules"][0]["test_count"], suite.countTestCases())
+
+    def test_slowest_list_bounded_and_sorted(self):
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stderr(io.StringIO()):
+            suite = unittest.TestSuite([unittest.FunctionTestCase(lambda: None) for _ in range(12)])
+            report = run_suite(suite, Path(directory) / "out")
+            self.assertEqual(len(report["test_timings"]), 12)
+            self.assertEqual(len(report["slowest_tests"]), 10)
+            durations = [r["duration_s"] for r in report["slowest_tests"]]
+            self.assertEqual(durations, sorted(durations, reverse=True))

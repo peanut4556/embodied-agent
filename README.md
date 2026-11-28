@@ -588,6 +588,8 @@ embodied-agent/
 
 最新构建一致性：[两条路径的 wheel 内容比较](docs/core-ci.md#两条构建路径的内容一致性)，直接与 sdist 重建 wheel 的 150 个文件内容一致；292 项核心测试本地通过。
 
+最新 CI 定位能力：[清单快照与慢测试排行](docs/core-ci.md#测试清单快照与慢测试定位)，记录模块用例数、清单摘要和逐用例耗时；295 项核心测试本地通过。
+
 ## License
 
 Apache License 2.0。参见 [LICENSE](LICENSE)。
