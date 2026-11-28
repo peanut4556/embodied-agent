@@ -73,13 +73,14 @@ jobs:
           test "${#direct[@]}" -eq 1
           test "${#rebuilt[@]}" -eq 1
           python -m embodied_agent.wheel_comparison --reference "${direct[0]}" --rebuilt "${rebuilt[0]}" > outputs/ci/wheel-comparison.json
-      - name: Publish test summary
+      - name: Publish stage overview
         if: always()
+        env:
+          STATUS_BEFORE_SUMMARY: ${{ job.status }}
         run: |
+          python scripts/summarize_ci.py --directory outputs/ci --job-status "$STATUS_BEFORE_SUMMARY" >> "$GITHUB_STEP_SUMMARY"
           if [ -f outputs/ci/test-results/summary.md ]; then
             cat outputs/ci/test-results/summary.md >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "Core test report unavailable; inspect earlier failed or cancelled steps." >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: Upload diagnostics and evidence
         if: always()

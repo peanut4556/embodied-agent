@@ -156,3 +156,20 @@ ci-report 在完成加载、开始执行前保存 test-inventory.json，包含�
 计时使用单调时钟，覆盖单个测试的 setup、测试主体、teardown 和 cleanup；一个父用例内的多个 subTest 只计一次，避免重复累加。跳过用例可能有接近零的时间。模块/类级 fixture、导入和运行器开销不归入单个用例，所以逐用例时间之和不等于整套运行时间。异常或进程终止可能使完整报告缺失；不是逐用例实时落盘日志。
 
 这些指标用于判断慢点和范围变化，不是性能基准，也不自动设置慢测试失败阈值。跨运行比较应先核对模块清单和环境，再判断耗时变化；runner 报告的成功状态仍由 unittest 结果决定。新增三项测试验证失败子测试的计数方式、清单摘要与模块用例数，以及排行排序/上限。当前清单 45 个模块、295 项核心测试本地通过，完整清单及报告已生成；云端页面待 push 后确认。
+
+## CI 分阶段总览
+
+Actions 的 always() 摘要步骤现在先展示七类报告：核心测试、维护整链、维护证据、安装 wheel、wheel 证据、源码包重建和 wheel 内容比较。状态分为 passed、failed、missing、invalid。原有慢测试详情随后展示，overview.json 与日志一起上传。
+
+```sh
+PYTHONPATH=src:. .venv/bin/python scripts/summarize_ci.py \
+  --directory outputs/ci --job-status unknown
+```
+
+汇总器读取固定路径，单报告最多 4 MiB，严格解析 JSON 并要求结果为布尔值。格式损坏、重复字段、错误 envelope 均标为 invalid，缺失报告不视为通过。runner-error.json 存在时覆盖 tests.json 的成功标记，显示失败。页面只插入固定阶段名、固定文件路径和受限状态值，不直接插入报告中的任意日志文本。
+
+job_status_before_summary 单独保存摘要步骤开始前的 GitHub 作业状态。all_reports_passed 仅表示这七份报告的结果标记全部为真，不是作业成功：lint、构建或其他前序步骤可能失败，最终仍以 GitHub job conclusion 为准。汇总不重新执行各类验证，也不校验报告内所有业务断言；它是显示层。缺失可能来自阶段未运行、被取消或没有来得及保存。
+
+脚本写入 overview.json 但不改写源报告，允许重新生成总览。取消/强制终止、checkout 或 Python 初始化失败时摘要步骤本身也可能无法运行；日志和上传遵循 Actions 的实际执行状态，不承诺所有故障都有产物。
+
+新增四项测试覆盖报告缺失、报告全通过但作业失败、运行器错误覆盖成功、非法/重复字段及 false 标记。当前 299 项核心测试本地通过，工作流 YAML 校验通过，实际云端页面仍待 push 后确认。

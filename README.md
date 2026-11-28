@@ -590,6 +590,8 @@ embodied-agent/
 
 最新 CI 定位能力：[清单快照与慢测试排行](docs/core-ci.md#测试清单快照与慢测试定位)，记录模块用例数、清单摘要和逐用例耗时；295 项核心测试本地通过。
 
+最新 CI 总览：[分阶段结果展示](docs/core-ci.md#ci-分阶段总览)，区分通过、失败、缺失和损坏报告，保留作业实际状态；299 项核心测试本地通过。
+
 ## License
 
 Apache License 2.0。参见 [LICENSE](LICENSE)。

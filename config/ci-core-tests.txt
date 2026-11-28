@@ -44,3 +44,4 @@ test_wheel_verification
 test_wheel_evidence
 test_sdist_verification
 test_wheel_comparison
+test_ci_summary
