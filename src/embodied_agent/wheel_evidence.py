@@ -50,7 +50,7 @@ def verify(directory, wheel):
         "passed wheel wheel_sha256 steps managed_artifact_sha256"
         + (" scenario" if extended else ""),
     )
-    if extended and report["scenario"] != "recovered-task-v2":
+    if extended and report["scenario"] not in ("recovered-task-v2", "admission-denial-v3"):
         raise ValueError("unknown wheel scenario")
     stages_expected = STAGES + (
         (
@@ -71,6 +71,13 @@ def verify(directory, wheel):
         if extended
         else set()
     )
+    if report.get("scenario") == "admission-denial-v3":
+        stages_expected += ("prepare-admission-denial", "denied-task", "denied-task-replay")
+        artifacts_expected |= {
+            "managed-state/budget.json.operations/"
+            + hashlib.sha256(b"installed-denied-1").hexdigest()
+            + ".json"
+        }
     if type(report["passed"]) is not bool:
         raise TypeError("passed must be boolean")
     digest(report["wheel_sha256"])
@@ -96,6 +103,8 @@ def verify(directory, wheel):
         ):
             raise ValueError("invalid wheel stage")
         expected = 3 if name in ("conflicting-task", "installed-reject-repeat-recovery") else 0
+        if name in ("denied-task", "denied-task-replay"):
+            expected = 1
         if row["exit_code"] != expected or row["expected_exit_code"] != expected:
             issues.append(name)
     artifacts = _hash_files(root, manifest)

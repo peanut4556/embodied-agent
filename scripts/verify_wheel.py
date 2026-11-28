@@ -202,6 +202,66 @@ def verify_recovered_task(run, python, cwd, state_dir):
         raise AssertionError("new task replay changed persisted state")
 
 
+def verify_denied_task(run, python, cwd, state_dir):
+    state = state_dir / "budget.json"
+    old = {p: p.read_bytes() for p in state_dir.glob("*.operations/*.json")}
+    run(
+        "prepare-admission-denial",
+        [
+            python,
+            "-I",
+            "-c",
+            """import sys
+from embodied_agent.budget_checkpoint import load_budget, save_budget
+budget = load_budget(sys.argv[1])
+budget.estimates['locate'] = 10.0
+save_budget(budget, sys.argv[1])
+""",
+            state,
+        ],
+        cwd,
+    )
+    args = [
+        python,
+        "-I",
+        "-m",
+        "embodied_agent",
+        "red block box",
+        "--json",
+        "--budget-checkpoint",
+        state,
+        "--task-timeout",
+        "5",
+        "--operation-id",
+        "installed-denied-1",
+    ]
+    first = json.loads(run("denied-task", args, cwd, expected=1))
+    checks = first.get("confirmation_reports", [])
+    if (
+        first.get("success") is not False
+        or first.get("completed_steps") != 0
+        or first.get("operation", {}).get("replayed") is not False
+        or len(checks) != 1
+        or checks[0].get("status") != "insufficient_step_budget"
+        or checks[0].get("dispatched") is not False
+    ):
+        raise AssertionError("installed admission did not reject before dispatch")
+    receipts = {p: p.read_bytes() for p in state_dir.glob("*.operations/*.json")}
+    if len(receipts) != len(old) + 1 or any(receipts.get(p) != value for p, value in old.items()):
+        raise AssertionError("failed task receipt did not preserve prior history")
+    saved = state.read_bytes()
+    replay = json.loads(run("denied-task-replay", args, cwd, expected=1))
+    if (
+        replay.get("success") is not False
+        or replay.get("operation", {}).get("replayed") is not True
+    ):
+        raise AssertionError("failed task was not replayed as failure")
+    if saved != state.read_bytes() or receipts != {
+        p: p.read_bytes() for p in state_dir.glob("*.operations/*.json")
+    }:
+        raise AssertionError("failed replay changed persisted state")
+
+
 def verify(wheel, output):
     wheel = Path(wheel).resolve()
     if not wheel.is_file() or wheel.suffix != ".whl":
@@ -210,7 +270,7 @@ def verify(wheel, output):
     output.mkdir(parents=True, exist_ok=False)
     report = {
         "passed": False,
-        "scenario": "recovered-task-v2",
+        "scenario": "admission-denial-v3",
         "wheel": wheel.name,
         "wheel_sha256": hashlib.sha256(wheel.read_bytes()).hexdigest(),
         "steps": [],
@@ -281,6 +341,7 @@ print('Installed package and tabletop asset verified')
             verify_managed_task(run, python, root, output / "managed-state")
             verify_installed_recovery(run, python, root, output / "managed-state")
             verify_recovered_task(run, python, root, output / "managed-state")
+            verify_denied_task(run, python, root, output / "managed-state")
             report["passed"] = True
     except Exception as exc:
         report["failure"] = {"type": type(exc).__name__, "message": str(exc)}

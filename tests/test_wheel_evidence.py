@@ -105,3 +105,9 @@ class WheelEvidenceTests(unittest.TestCase):
         self.write()
         with self.assertRaises(ValueError):
             verify(self.root, self.wheel)
+
+    def test_denial_scenario_cannot_use_legacy_stage_list(self):
+        self.report["scenario"] = "admission-denial-v3"
+        self.write()
+        with self.assertRaises(ValueError):
+            verify(self.root, self.wheel)

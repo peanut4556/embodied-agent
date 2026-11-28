@@ -175,3 +175,37 @@ class WheelVerificationTests(unittest.TestCase):
                         verify_recovered_task(run, "python", root, root)
                 else:
                     verify_recovered_task(run, "python", root, root)
+
+    def test_admission_failure_contract_and_replay(self):
+        from scripts.verify_wheel import verify_denied_task
+
+        for dispatched in (False, True):
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "budget.json").write_text("{}")
+                receipts = root / "budget.json.operations"
+                receipts.mkdir()
+                (receipts / "old.json").write_text("old")
+
+                def run(name, args, cwd, expected=0, dispatched=dispatched, receipts=receipts):
+                    if name == "prepare-admission-denial":
+                        return ""
+                    self.assertEqual(expected, 1)
+                    if name == "denied-task":
+                        (receipts / "denied.json").write_text("failed")
+                    return json.dumps(
+                        {
+                            "success": False,
+                            "completed_steps": 0,
+                            "operation": {"replayed": name == "denied-task-replay"},
+                            "confirmation_reports": [
+                                {"status": "insufficient_step_budget", "dispatched": dispatched}
+                            ],
+                        }
+                    )
+
+                if dispatched:
+                    with self.assertRaises(AssertionError):
+                        verify_denied_task(run, "python", root, root)
+                else:
+                    verify_denied_task(run, "python", root, root)
