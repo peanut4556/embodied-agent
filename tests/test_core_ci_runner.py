@@ -178,3 +178,49 @@ class CoreRunnerTests(unittest.TestCase):
             self.assertEqual(len(report["slowest_tests"]), 10)
             durations = [r["duration_s"] for r in report["slowest_tests"]]
             self.assertEqual(durations, sorted(durations, reverse=True))
+
+    def test_all_skipped_never_passes_even_with_budget(self):
+        class Case(unittest.TestCase):
+            @unittest.skip("fixture")
+            def test_skip(self):
+                pass
+
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stderr(io.StringIO()):
+            report = run_suite(
+                unittest.defaultTestLoader.loadTestsFromTestCase(Case),
+                Path(directory) / "out",
+                max_skips=10,
+            )
+            self.assertTrue(report["unittest_successful"])
+            self.assertFalse(report["successful"])
+            self.assertEqual(report["non_skipped_test_cases"], 0)
+            self.assertEqual(report["policy"]["issues"], ["no_non_skipped_test_cases"])
+
+    def test_partial_skip_budget_and_subtest_accounting(self):
+        class Case(unittest.TestCase):
+            def test_subtests(self):
+                with self.subTest(part=1):
+                    self.skipTest("fixture")
+                with self.subTest(part=2):
+                    self.assertTrue(True)
+
+        for budget, expected in ((0, False), (1, True)):
+            with (
+                tempfile.TemporaryDirectory() as directory,
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                report = run_suite(
+                    unittest.defaultTestLoader.loadTestsFromTestCase(Case),
+                    Path(directory) / "out",
+                    max_skips=budget,
+                )
+                self.assertEqual(report["successful"], expected)
+                self.assertEqual(report["non_skipped_test_cases"], 1)
+
+    def test_invalid_skip_budget_rejected_before_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "out"
+            for budget in (-1, True, 1.5):
+                with self.assertRaises(ValueError):
+                    run_suite(unittest.TestSuite(), output, max_skips=budget)
+                self.assertFalse(output.exists())

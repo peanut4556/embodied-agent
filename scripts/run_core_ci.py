@@ -53,28 +53,51 @@ class TimedResult(unittest.TextTestResult):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.timings = []
+        self.skipped_cases = 0
+        self._current_test = None
 
     def startTest(self, test):
         super().startTest(test)
         self._started_at = time.monotonic()
+        self._current_test = test
+
+    def addSkip(self, test, reason):
+        if test is self._current_test:
+            self.skipped_cases += 1
+        super().addSkip(test, reason)
 
     def stopTest(self, test):
         self.timings.append({"test": test.id(), "duration_s": time.monotonic() - self._started_at})
         super().stopTest(test)
 
 
-def run_suite(suite, output):
+def run_suite(suite, output, *, max_skips=0):
+    _validate_max_skips(max_skips)
     output = Path(output)
     output.mkdir(parents=True, exist_ok=False)
-    return _run_suite(suite, output)
+    return _run_suite(suite, output, max_skips=max_skips)
 
 
-def _run_suite(suite, output):
+def _validate_max_skips(value):
+    if type(value) is not int or value < 0:
+        raise ValueError("max_skips must be a nonnegative integer")
+
+
+def _run_suite(suite, output, *, max_skips=0):
     started = time.monotonic()
     result = unittest.TextTestRunner(verbosity=2, resultclass=TimedResult).run(suite)
+    policy_issues = []
+    non_skipped = result.testsRun - result.skipped_cases
+    if non_skipped == 0:
+        policy_issues.append("no_non_skipped_test_cases")
+    if len(result.skipped) > max_skips:
+        policy_issues.append("skip_budget_exceeded")
     report = {
         "schema": 1,
-        "successful": result.wasSuccessful(),
+        "successful": result.wasSuccessful() and not policy_issues,
+        "unittest_successful": result.wasSuccessful(),
+        "policy": {"max_skips": max_skips, "issues": policy_issues},
+        "non_skipped_test_cases": non_skipped,
         "tests_run": result.testsRun,
         "duration_s": time.monotonic() - started,
         "failures": [{"test": t.id(), "traceback": trace} for t, trace in result.failures],
@@ -101,6 +124,13 @@ def _run_suite(suite, output):
         "",
         "Detailed test identifiers and tracebacks are in the tests.json artifact.",
     ]
+    lines.extend(
+        [
+            "",
+            "Policy issues: " + (", ".join(policy_issues) or "none"),
+            f"Skip budget: {max_skips}; non-skipped test cases: {non_skipped}.",
+        ]
+    )
     lines.extend(["", "### Slowest completed tests", ""])
     for row in report["slowest_tests"]:
         lines.append(f"- {row['duration_s']:.3f} s — <code>{html.escape(row['test'])}</code>")
@@ -108,8 +138,9 @@ def _run_suite(suite, output):
     return report
 
 
-def run_manifest(manifest, output):
+def run_manifest(manifest, output, *, max_skips=0):
     """Reserve a fresh directory before loading tests; never overwrite old evidence."""
+    _validate_max_skips(max_skips)
     output = Path(output)
     output.mkdir(parents=True, exist_ok=False)
     phase = "load"
@@ -117,7 +148,7 @@ def run_manifest(manifest, output):
         suite = load_suite(manifest)
         (output / "test-inventory.json").write_text(json.dumps(suite.ci_inventory, indent=2) + "\n")
         phase = "execute_or_report"
-        return 0 if _run_suite(suite, output)["successful"] else 1
+        return 0 if _run_suite(suite, output, max_skips=max_skips)["successful"] else 1
     except Exception as exc:  # noqa: BLE001 - runner boundary records all ordinary failures
         # Ordinary unittest failures already appear in tests.json. This records
         # runner-level exceptions; forced exits and KeyboardInterrupt propagate.
@@ -140,8 +171,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", default="config/ci-core-tests.txt")
     parser.add_argument("--output", required=True)
+    parser.add_argument("--max-skips", type=int, default=0)
     args = parser.parse_args()
-    return run_manifest(args.manifest, args.output)
+    if args.max_skips < 0:
+        parser.error("--max-skips must be nonnegative")
+    return run_manifest(args.manifest, args.output, max_skips=args.max_skips)
 
 
 if __name__ == "__main__":

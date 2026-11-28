@@ -200,3 +200,20 @@ job_status_before_summary 单独保存摘要步骤开始前的 GitHub 作业状�
 边界：这不是容器或完整进程树沙箱。主动创建新 session/进程组的后代可能逃离清理范围；Windows 分支不保证后代清理；不可中断的内核等待等极端情况不提供硬实时终止保证。正常退出后故意遗留的后台任务不在本次超时清理范围。现有 GitHub job 超时与取消行为也不由该本地函数接管。
 
 新增两项测试：真实子进程输出/退出码保留，以及真实父进程超时后忽略 SIGTERM 的子进程不能继续延迟写入（POSIX 专项，其他平台跳过）。304 项核心测试本地通过。此验证覆盖同组后代清理，不推导任意系统进程均已终止。
+
+## 核心测试跳过门槛
+
+ci-report（云端与本地完整编排均使用此入口）现在默认 max_skips=0。unittest 自身返回成功，但存在跳过记录时，质量门槛仍失败并退出 1。tests.json 保留 unittest_successful，successful 为框架结果与门槛结果的合取；policy 保存 max_skips 和 issues，摘要也会解释原因。原 make ci-test 是直接 unittest 调试入口，不施加这层策略，不能替代 ci-report 的门槛结论。
+
+特殊环境确需允许有限跳过时，可以显式调用：
+
+```sh
+PYTHONPATH=src:.:tests:tests/physics .venv/bin/python scripts/run_core_ci.py \
+  --output outputs/ci-with-approved-skips --max-skips 1
+```
+
+该选项只是执行参数，不是权限审批。默认 CI 不传入放宽参数。跳过预算按 unittest 的 skipped 记录计数，包括子测试跳过；non_skipped_test_cases 则按已开始的顶层用例减去整用例跳过计数，避免把多个子测试跳过从父用例数量中重复扣除。全部顶层用例被跳过或没有开始任何用例时，no_non_skipped_test_cases 会阻止成功，即使跳过预算较大。部分子测试执行内容、断言质量及代码覆盖率不在此计数保证范围；这不是覆盖率检测。
+
+skip_budget_exceeded 表示跳过记录超过配置上限。预期失败保持 unittest 既有语义，不在本轮新增阻止条件；意外成功仍按框架结果失败。报告正常保存而门槛不通过时退出 1，不写 runner-error.json，区别于初始化/运行器错误。
+
+新增三项测试覆盖全部跳过、子测试跳过预算和非法参数。当前 307 项核心测试通过默认零跳过策略。POSIX 专项在非 POSIX 上被跳过时默认会使该核心入口失败，这是当前 Linux CI 范围的显式约束；如需跨平台支持应先审视测试清单和期望，不能静默忽略。
