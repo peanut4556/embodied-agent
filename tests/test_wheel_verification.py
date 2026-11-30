@@ -209,3 +209,44 @@ class WheelVerificationTests(unittest.TestCase):
                         verify_denied_task(run, "python", root, root)
                 else:
                     verify_denied_task(run, "python", root, root)
+
+    def test_interruption_contract_rejects_reexecution_and_lost_isolation(self):
+        from scripts.verify_wheel import verify_interrupted_task
+
+        for fault in (None, "retry", "isolation", "mutation"):
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "budget.json").write_text("{}")
+                receipts = root / "budget.json.operations"
+                receipts.mkdir()
+                (receipts / "old.json").write_text("old")
+
+                def run(name, args, cwd, expected=0, fault=fault, receipts=receipts):
+                    if name == "installed-process-exit":
+                        self.assertEqual(expected, 23)
+                        (receipts / "pending.json").write_text("pending")
+                        return ""
+                    if name == "installed-pending-retry":
+                        if fault == "mutation":
+                            (receipts / "pending.json").write_text("changed")
+                        return json.dumps(
+                            {
+                                "error": {
+                                    "code": "wrong" if fault == "retry" else "operation_in_doubt"
+                                }
+                            }
+                        )
+                    return json.dumps(
+                        {
+                            "valid": True,
+                            "degraded": []
+                            if fault == "isolation"
+                            else ["locate", "pick", "place", "verify"],
+                        }
+                    )
+
+                if fault:
+                    with self.assertRaises(AssertionError):
+                        verify_interrupted_task(run, "python", root, root)
+                else:
+                    verify_interrupted_task(run, "python", root, root)

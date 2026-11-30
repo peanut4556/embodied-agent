@@ -111,3 +111,43 @@ class WheelEvidenceTests(unittest.TestCase):
         self.write()
         with self.assertRaises(ValueError):
             verify(self.root, self.wheel)
+
+    def test_interruption_scenario_complete_and_exit_code(self):
+        self.report["scenario"] = "interrupted-task-v4"
+        for operation in ("installed-task-2", "installed-denied-1", "installed-crash-1"):
+            name = (
+                "managed-state/budget.json.operations/"
+                + hashlib.sha256(operation.encode()).hexdigest()
+                + ".json"
+            )
+            (self.root / name).write_bytes(b"{}")
+            self.report["managed_artifact_sha256"][name] = hashlib.sha256(b"{}").hexdigest()
+        additional = [
+            ("old-task-after-recovery", 0),
+            ("new-task-after-recovery", 0),
+            ("new-task-replay", 0),
+            ("post-recovery-budget", 0),
+            ("prepare-admission-denial", 0),
+            ("denied-task", 1),
+            ("denied-task-replay", 1),
+            ("installed-process-exit", 23),
+            ("installed-pending-retry", 0),
+            ("installed-crash-budget", 0),
+        ]
+        for name, code in additional:
+            self.report["steps"].append(
+                {
+                    "name": name,
+                    "exit_code": code,
+                    "expected_exit_code": code,
+                    "stdout": "",
+                    "stderr": "",
+                }
+            )
+        self.write()
+        self.assertTrue(verify(self.root, self.wheel)["verified"])
+        self.report["steps"][-3]["exit_code"] = 0
+        self.write()
+        result = verify(self.root, self.wheel)
+        self.assertFalse(result["verified"])
+        self.assertEqual(result["stage_issues"], ["installed-process-exit"])

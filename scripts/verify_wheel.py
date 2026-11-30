@@ -262,6 +262,48 @@ save_budget(budget, sys.argv[1])
         raise AssertionError("failed replay changed persisted state")
 
 
+def verify_interrupted_task(run, python, cwd, state_dir):
+    state = state_dir / "budget.json"
+    old = {p: p.read_bytes() for p in state_dir.glob("*.operations/*.json")}
+    code = """import os, sys
+from embodied_agent.operation_receipt import run_operation
+class Runtime:
+    def run(self, *args, **kwargs): os._exit(23)
+run_operation(Runtime(), 'interrupted', sys.argv[1], operation_id='installed-crash-1',
+              task_timeout_s=1, request_context={})
+"""
+    run("installed-process-exit", [python, "-I", "-c", code, state], cwd, expected=23)
+    receipts = {p: p.read_bytes() for p in state_dir.glob("*.operations/*.json")}
+    if len(receipts) != len(old) + 1 or any(receipts.get(p) != value for p, value in old.items()):
+        raise AssertionError("interruption did not preserve old receipts and register pending")
+    before = state.read_bytes()
+    retry = """import json, sys
+from embodied_agent.operation_receipt import run_operation
+class Runtime:
+    def run(self, *args, **kwargs): raise AssertionError('must not execute')
+print(json.dumps(run_operation(Runtime(), 'interrupted', sys.argv[1],
+      operation_id='installed-crash-1', task_timeout_s=1, request_context={})))
+"""
+    result = json.loads(run("installed-pending-retry", [python, "-I", "-c", retry, state], cwd))
+    if result.get("error", {}).get("code") != "operation_in_doubt":
+        raise AssertionError("interrupted installed operation was not blocked")
+    budget = json.loads(
+        run(
+            "installed-crash-budget",
+            [python, "-I", "-m", "embodied_agent.budget_checkpoint", state],
+            cwd,
+        )
+    )
+    if budget.get("valid") is not True or not {"locate", "pick", "place", "verify"}.issubset(
+        budget.get("degraded", [])
+    ):
+        raise AssertionError("interruption lost conservative quarantine")
+    if before != state.read_bytes() or receipts != {
+        p: p.read_bytes() for p in state_dir.glob("*.operations/*.json")
+    }:
+        raise AssertionError("pending retry or inspection changed persisted state")
+
+
 def verify(wheel, output):
     wheel = Path(wheel).resolve()
     if not wheel.is_file() or wheel.suffix != ".whl":
@@ -270,7 +312,7 @@ def verify(wheel, output):
     output.mkdir(parents=True, exist_ok=False)
     report = {
         "passed": False,
-        "scenario": "admission-denial-v3",
+        "scenario": "interrupted-task-v4",
         "wheel": wheel.name,
         "wheel_sha256": hashlib.sha256(wheel.read_bytes()).hexdigest(),
         "steps": [],
@@ -342,6 +384,7 @@ print('Installed package and tabletop asset verified')
             verify_installed_recovery(run, python, root, output / "managed-state")
             verify_recovered_task(run, python, root, output / "managed-state")
             verify_denied_task(run, python, root, output / "managed-state")
+            verify_interrupted_task(run, python, root, output / "managed-state")
             report["passed"] = True
     except Exception as exc:
         report["failure"] = {"type": type(exc).__name__, "message": str(exc)}

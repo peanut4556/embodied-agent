@@ -602,6 +602,8 @@ embodied-agent/
 
 最新安装失败验收：[派发前拒绝与失败重放](docs/core-ci.md#安装后的派发前拒绝与失败重放)，验证预算不足时零步完成、未派发及失败回执不变性；311 项核心测试本地通过。
 
+最新安装中断验收：[进程退出与 pending 重试](docs/core-ci.md#安装包的进程中断与-pending-重试)，验证退出后不自动重放、预算隔离与旧回执保持；313 项核心测试及两条路径的 27 阶段安装验收通过。
+
 ## License
 
 Apache License 2.0。参见 [LICENSE](LICENSE)。
