@@ -250,3 +250,24 @@ class WheelVerificationTests(unittest.TestCase):
                         verify_interrupted_task(run, "python", root, root)
                 else:
                     verify_interrupted_task(run, "python", root, root)
+
+    def test_stale_resolution_must_not_write_state(self):
+        from scripts.verify_wheel import verify_pending_resolution
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            state = root / "budget.json"
+            state.write_text("{}")
+
+            def run(name, args, cwd, expected=0):
+                if name == "installed-inspect-pending":
+                    return json.dumps(
+                        {"result": {"receipt": {"state": "pending"}, "receipt_sha256": "1" * 64}}
+                    )
+                self.assertEqual(name, "installed-reject-stale-close")
+                self.assertEqual(expected, 3)
+                state.write_text("changed")
+                return ""
+
+            with self.assertRaisesRegex(AssertionError, "stale closure modified"):
+                verify_pending_resolution(run, "python", root, root)

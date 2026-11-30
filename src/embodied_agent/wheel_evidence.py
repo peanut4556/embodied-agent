@@ -54,6 +54,7 @@ def verify(directory, wheel):
         "recovered-task-v2",
         "admission-denial-v3",
         "interrupted-task-v4",
+        "resolved-task-v5",
     ):
         raise ValueError("unknown wheel scenario")
     stages_expected = STAGES + (
@@ -75,14 +76,14 @@ def verify(directory, wheel):
         if extended
         else set()
     )
-    if report.get("scenario") in ("admission-denial-v3", "interrupted-task-v4"):
+    if report.get("scenario") in ("admission-denial-v3", "interrupted-task-v4", "resolved-task-v5"):
         stages_expected += ("prepare-admission-denial", "denied-task", "denied-task-replay")
         artifacts_expected |= {
             "managed-state/budget.json.operations/"
             + hashlib.sha256(b"installed-denied-1").hexdigest()
             + ".json"
         }
-    if report.get("scenario") == "interrupted-task-v4":
+    if report.get("scenario") in ("interrupted-task-v4", "resolved-task-v5"):
         stages_expected += (
             "installed-process-exit",
             "installed-pending-retry",
@@ -93,6 +94,14 @@ def verify(directory, wheel):
             + hashlib.sha256(b"installed-crash-1").hexdigest()
             + ".json"
         }
+    if report.get("scenario") == "resolved-task-v5":
+        stages_expected += (
+            "installed-inspect-pending",
+            "installed-reject-stale-close",
+            "installed-close-pending",
+            "installed-inspect-closed",
+            "installed-closed-retry",
+        )
     if type(report["passed"]) is not bool:
         raise TypeError("passed must be boolean")
     digest(report["wheel_sha256"])
@@ -122,6 +131,8 @@ def verify(directory, wheel):
             expected = 1
         if name == "installed-process-exit":
             expected = 23
+        if name == "installed-reject-stale-close":
+            expected = 3
         if row["exit_code"] != expected or row["expected_exit_code"] != expected:
             issues.append(name)
     artifacts = _hash_files(root, manifest)

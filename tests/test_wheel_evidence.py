@@ -151,3 +151,9 @@ class WheelEvidenceTests(unittest.TestCase):
         result = verify(self.root, self.wheel)
         self.assertFalse(result["verified"])
         self.assertEqual(result["stage_issues"], ["installed-process-exit"])
+
+    def test_resolution_scenario_rejects_legacy_evidence(self):
+        self.report["scenario"] = "resolved-task-v5"
+        self.write()
+        with self.assertRaises(ValueError):
+            verify(self.root, self.wheel)

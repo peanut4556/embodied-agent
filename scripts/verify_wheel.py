@@ -304,6 +304,83 @@ print(json.dumps(run_operation(Runtime(), 'interrupted', sys.argv[1],
         raise AssertionError("pending retry or inspection changed persisted state")
 
 
+def verify_pending_resolution(run, python, cwd, state_dir):
+    state = state_dir / "budget.json"
+    before = state.read_bytes()
+    receipts = {p: p.read_bytes() for p in state_dir.glob("*.operations/*.json")}
+    base = [python, "-I", "-m", "embodied_agent.operation_admin"]
+    common = ["--checkpoint", state, "--operation-id", "installed-crash-1"]
+    review = json.loads(run("installed-inspect-pending", [*base, "inspect", *common], cwd))[
+        "result"
+    ]
+    if review.get("receipt", {}).get("state") != "pending":
+        raise AssertionError("expected pending receipt before resolution")
+    details = [
+        "--reason",
+        "installed acceptance closure",
+        "--evidence-ref",
+        "synthetic-process-exit",
+        "--actor",
+        "wheel-verifier",
+    ]
+    run(
+        "installed-reject-stale-close",
+        [*base, "abandon", *common, *details, "--expected-receipt-sha256", "0" * 64],
+        cwd,
+        expected=3,
+    )
+    if before != state.read_bytes() or receipts != {
+        p: p.read_bytes() for p in state_dir.glob("*.operations/*.json")
+    }:
+        raise AssertionError("stale closure modified state")
+    run(
+        "installed-close-pending",
+        [
+            *base,
+            "abandon",
+            *common,
+            *details,
+            "--expected-receipt-sha256",
+            review["receipt_sha256"],
+        ],
+        cwd,
+    )
+    final = json.loads(run("installed-inspect-closed", [*base, "inspect", *common], cwd))["result"]
+    receipt = final.get("receipt", {})
+    if (
+        receipt.get("state") != "abandoned"
+        or receipt.get("resolution", {}).get("previous_receipt_sha256") != review["receipt_sha256"]
+        or final.get("physical_outcome_verified") is not False
+    ):
+        raise AssertionError("closure lost audit link or overstated physical outcome")
+    changed = {p: p.read_bytes() for p in state_dir.glob("*.operations/*.json")}
+    target = (
+        state_dir
+        / "budget.json.operations"
+        / (hashlib.sha256(b"installed-crash-1").hexdigest() + ".json")
+    )
+    if (
+        receipts.keys() != changed.keys()
+        or before != state.read_bytes()
+        or {p for p in receipts if receipts[p] != changed[p]} != {target}
+    ):
+        raise AssertionError("closure changed unrelated receipts or budget")
+    retry = """import json, sys
+from embodied_agent.operation_receipt import run_operation
+class Runtime:
+    def run(self, *args, **kwargs): raise AssertionError('must not execute')
+print(json.dumps(run_operation(Runtime(), 'interrupted', sys.argv[1],
+      operation_id='installed-crash-1', task_timeout_s=1, request_context={})))
+"""
+    result = json.loads(run("installed-closed-retry", [python, "-I", "-c", retry, state], cwd))
+    if result.get("error", {}).get("code") != "operation_abandoned":
+        raise AssertionError("closed operation allowed replay")
+    if before != state.read_bytes() or changed != {
+        p: p.read_bytes() for p in state_dir.glob("*.operations/*.json")
+    }:
+        raise AssertionError("closed retry changed persisted state")
+
+
 def verify(wheel, output):
     wheel = Path(wheel).resolve()
     if not wheel.is_file() or wheel.suffix != ".whl":
@@ -312,7 +389,7 @@ def verify(wheel, output):
     output.mkdir(parents=True, exist_ok=False)
     report = {
         "passed": False,
-        "scenario": "interrupted-task-v4",
+        "scenario": "resolved-task-v5",
         "wheel": wheel.name,
         "wheel_sha256": hashlib.sha256(wheel.read_bytes()).hexdigest(),
         "steps": [],
@@ -385,6 +462,7 @@ print('Installed package and tabletop asset verified')
             verify_recovered_task(run, python, root, output / "managed-state")
             verify_denied_task(run, python, root, output / "managed-state")
             verify_interrupted_task(run, python, root, output / "managed-state")
+            verify_pending_resolution(run, python, root, output / "managed-state")
             report["passed"] = True
     except Exception as exc:
         report["failure"] = {"type": type(exc).__name__, "message": str(exc)}

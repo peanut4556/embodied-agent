@@ -604,6 +604,8 @@ embodied-agent/
 
 最新安装中断验收：[进程退出与 pending 重试](docs/core-ci.md#安装包的进程中断与-pending-重试)，验证退出后不自动重放、预算隔离与旧回执保持；313 项核心测试及两条路径的 27 阶段安装验收通过。
 
+最新安装处置验收：[pending 显式终止](docs/core-ci.md#安装后的-pending-显式处置)，验证过期摘要拒绝、审计关联、只修改目标回执及终止后禁止重放。
+
 ## License
 
 Apache License 2.0。参见 [LICENSE](LICENSE)。
