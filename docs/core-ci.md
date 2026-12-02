@@ -324,3 +324,22 @@ ID 匹配不等于测试断言充分、代码覆盖率充分，也不保证自�
 新增三项测试覆盖不同模块重复导入同一用例、精确列表摘要与实际执行匹配，以及自定义 suite 丢弃用例不能成功。云端仍需 push 后确认。
 
 本轮完整本地 CI 12 阶段通过，327 个唯一核心测试通过零跳过及执行清单一致性门槛；两条构建路径的 32 阶段安装验收、内容比较与证据复核均通过。
+
+## CI 工具环境预检与版本证据
+
+云端和本地入口现在都在 lint 前运行 `scripts/check_ci_environment.py`，按 `requirements/ci.txt` 核对实际安装的工具版本。缺包、版本不匹配或 Python 低于 3.12 时返回 1，停止后续业务阶段；本地仍生成失败总览。预检不安装依赖，可先通过以下命令准备环境：
+
+```sh
+.venv/bin/python -m pip install -r requirements/ci.txt
+.venv/bin/python scripts/run_local_ci.py --output outputs/local-ci-environment
+```
+
+`environment.json` 保存 Python 版本和解释器路径、操作系统/架构、固定依赖文件的 SHA-256，以及各工具的 expected、installed、status。Ruff、setuptools、wheel 必须精确匹配；pip 必须存在，但未固定时明确标记 unconstrained。总览新增环境检查条目，云端归档包含报告和日志。
+
+配置只允许独立的 `name==version` 行和整行注释；空配置、规范化后重复的包名、范围依赖、嵌套 requirements 指令以及超过 64 KiB 的文件拒绝。读取有大小上限；报告使用独占创建，避免覆盖旧证据。输入格式或文件错误保留异常并使进程失败，不伪造成功报告。
+
+本次实际首次预检识别出本地缺少 wheel，流水线在进入 lint 前失败；安装仓库固定的 wheel 0.46.3 后重新验证。失败记录位于 `outputs/evaluations/local-ci-environment-v1`，完整重跑位于 `outputs/evaluations/local-ci-environment-v2`。
+
+这属于工具分发元数据核对，不验证工具文件未被篡改，不是完整传递依赖锁定或 `pip check`，也不能保证跨平台构建完全一致。Python 当前只检查最低版本；云端仍通过 setup-python 选择 3.12。真实硬件、模型依赖和云端运行结果不由本地预检证明。
+
+本轮完整本地 CI 13 阶段通过，332 个唯一核心测试通过，零跳过且执行清单一致。直接构建与源码重建 wheel 均完成 32 阶段安装验收，包内容比较和证据复核通过；workflow YAML 解析及 git diff 检查通过。GitHub 云端执行仍待 push 后确认。

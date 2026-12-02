@@ -614,6 +614,8 @@ embodied-agent/
 
 最新 CI 防重复计数：[精确用例清单](docs/core-ci.md#精确用例清单与重复计数防护)，跨模块拒绝重复 ID，保存加载列表并核对实际执行顺序。
 
+最新 CI 环境证据：[工具版本预检](docs/core-ci.md#ci-工具环境预检与版本证据)，在测试和构建前拒绝缺包或固定版本不匹配，并归档解释器、平台和依赖文件摘要。
+
 ## License
 
 Apache License 2.0。参见 [LICENSE](LICENSE)。

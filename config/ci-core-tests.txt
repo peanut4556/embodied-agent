@@ -46,3 +46,4 @@ test_sdist_verification
 test_wheel_comparison
 test_ci_summary
 test_local_ci
+test_ci_environment

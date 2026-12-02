@@ -140,6 +140,10 @@ def run(output, *, total_timeout=900, stage_timeout=300, summary_timeout=10):
         return paths[0]
 
     try:
+        stage(
+            "environment",
+            [python, "scripts/check_ci_environment.py", "--output", output / "environment.json"],
+        )
         stage("lint", [python, "-m", "ruff", "check", "src/embodied_agent", "scripts", "tests"])
         stage(
             "format",

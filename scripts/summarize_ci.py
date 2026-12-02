@@ -7,6 +7,7 @@ from pathlib import Path
 from embodied_agent.recovery_json import parse_recovery_json
 
 REPORTS = (
+    ("CI environment", "environment.json", ("passed",)),
     ("Core tests", "test-results/tests.json", ("successful",)),
     ("Maintenance lifecycle", "lifecycle/report.json", ("passed",)),
     ("Lifecycle evidence", "verification.json", ("result", "verified")),

@@ -38,13 +38,13 @@ class SummaryTests(unittest.TestCase):
     def test_runner_error_overrides_success(self):
         self.populate()
         (self.root / "test-results/runner-error.json").write_text("{}")
-        self.assertEqual(collect(self.root)["stages"][0]["status"], "failed")
+        self.assertEqual(collect(self.root)["stages"][1]["status"], "failed")
 
     def test_bad_flag_duplicate_json_and_false_result(self):
         self.populate()
         path = self.root / "test-results/tests.json"
         for raw in ('{"successful":"true"}', '{"successful":true,"successful":true}', "{}"):
             path.write_text(raw)
-            self.assertEqual(collect(self.root)["stages"][0]["status"], "invalid")
+            self.assertEqual(collect(self.root)["stages"][1]["status"], "invalid")
         path.write_text('{"successful":false}')
-        self.assertEqual(collect(self.root)["stages"][0]["status"], "failed")
+        self.assertEqual(collect(self.root)["stages"][1]["status"], "failed")

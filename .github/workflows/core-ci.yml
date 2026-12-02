@@ -37,6 +37,8 @@ jobs:
         run: mkdir -p outputs/ci
       - name: Install CI tooling
         run: python -m pip install -r requirements/ci.txt
+      - name: Check CI environment
+        run: python scripts/check_ci_environment.py --output outputs/ci/environment.json 2>&1 | tee outputs/ci/environment.log
       - name: Lint and format
         run: |
           python -m ruff check src/embodied_agent scripts tests 2>&1 | tee outputs/ci/lint.log

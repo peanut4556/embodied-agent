@@ -21,7 +21,7 @@ class LocalCITests(unittest.TestCase):
             ) as child:
                 report = run(output)
             self.assertFalse(report["passed"])
-            self.assertEqual([r["name"] for r in report["stages"]], ["lint", "overview"])
+            self.assertEqual([r["name"] for r in report["stages"]], ["environment", "overview"])
             self.assertEqual(child.call_count, 2)
             self.assertEqual(report, json.loads((output / "local-ci.json").read_text()))
 
@@ -138,7 +138,7 @@ class LocalCITests(unittest.TestCase):
             ):
                 report = run(Path(directory) / "out", total_timeout=1)
             self.assertEqual(child.call_count, 1)
-            self.assertEqual(report["stages"][0]["name"], "lint")
+            self.assertEqual(report["stages"][0]["name"], "environment")
             self.assertFalse(report["stages"][0]["started"])
             self.assertTrue(report["stages"][0]["budget_exhausted"])
             self.assertFalse(report["passed"])
