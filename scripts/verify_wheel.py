@@ -5,9 +5,14 @@ import hashlib
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import venv
 from pathlib import Path
+
+# Host-side tooling uses checkout contracts; installed subprocesses still run with -I.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from embodied_agent.wheel_scenarios import CURRENT_SCENARIO, assert_complete
 
 
 def verify_managed_task(run, python, cwd, state_dir):
@@ -389,7 +394,7 @@ def verify(wheel, output):
     output.mkdir(parents=True, exist_ok=False)
     report = {
         "passed": False,
-        "scenario": "resolved-task-v5",
+        "scenario": CURRENT_SCENARIO,
         "wheel": wheel.name,
         "wheel_sha256": hashlib.sha256(wheel.read_bytes()).hexdigest(),
         "steps": [],
@@ -463,6 +468,7 @@ print('Installed package and tabletop asset verified')
             verify_denied_task(run, python, root, output / "managed-state")
             verify_interrupted_task(run, python, root, output / "managed-state")
             verify_pending_resolution(run, python, root, output / "managed-state")
+            assert_complete(report["steps"], report["scenario"])
             report["passed"] = True
     except Exception as exc:
         report["failure"] = {"type": type(exc).__name__, "message": str(exc)}

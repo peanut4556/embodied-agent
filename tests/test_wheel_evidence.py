@@ -157,3 +157,47 @@ class WheelEvidenceTests(unittest.TestCase):
         self.write()
         with self.assertRaises(ValueError):
             verify(self.root, self.wheel)
+
+    def test_all_version_contracts_have_expected_sizes(self):
+        from embodied_agent.wheel_scenarios import contract
+
+        for scenario, count, artifacts in (
+            (None, 17, 3),
+            ("recovered-task-v2", 21, 4),
+            ("admission-denial-v3", 24, 5),
+            ("interrupted-task-v4", 27, 6),
+            ("resolved-task-v5", 32, 6),
+        ):
+            names, files = contract(scenario)
+            self.assertEqual(len(names), count)
+            self.assertEqual(len(set(names)), count)
+            self.assertEqual(len(files), artifacts)
+            self.assertIsInstance(files, frozenset)
+
+    def test_acceptance_guard_rejects_missing_reordered_and_wrong_codes(self):
+        from embodied_agent.wheel_scenarios import (
+            CURRENT_SCENARIO,
+            assert_complete,
+            contract,
+            expected_exit,
+        )
+
+        names, _ = contract(CURRENT_SCENARIO)
+        rows = [
+            {"name": n, "exit_code": expected_exit(n), "expected_exit_code": expected_exit(n)}
+            for n in names
+        ]
+        assert_complete(rows, CURRENT_SCENARIO)
+        for changed in (
+            rows[:-1],
+            list(reversed(rows)),
+            [dict(rows[0], exit_code=True), *rows[1:]],
+        ):
+            with self.assertRaises(ValueError):
+                assert_complete(changed, CURRENT_SCENARIO)
+
+    def test_explicit_null_scenario_not_legacy(self):
+        self.report["scenario"] = None
+        self.write()
+        with self.assertRaises(ValueError):
+            verify(self.root, self.wheel)

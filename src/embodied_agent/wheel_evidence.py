@@ -9,32 +9,12 @@ from pathlib import Path
 from .budget_checkpoint import digest, fields
 from .recalibration_evidence import _hash_files, _read
 from .recovery_json import parse_recovery_json
-
-STAGES = (
-    "install",
-    "package-and-asset",
-    "embodied-agent-help",
-    "embodied-evidence-audit-help",
-    "embodied-checkpoint-help",
-    "mock-task",
-    "create-budget",
-    "checkpointed-task",
-    "duplicate-task",
-    "conflicting-task",
-    "inspect-budget",
-    "inject-budget-drift",
-    "installed-diagnosis",
-    "installed-preview",
-    "installed-recovery",
-    "installed-recovery-status",
-    "installed-reject-repeat-recovery",
+from .wheel_scenarios import (  # noqa: F401 - legacy exports
+    ARTIFACTS,
+    STAGES,
+    contract,
+    expected_exit,
 )
-RECEIPT = hashlib.sha256(b"installed-task-1").hexdigest() + ".json"
-ARTIFACTS = {
-    "managed-state/budget.json",
-    "managed-state/recovery-plan.json",
-    "managed-state/budget.json.operations/" + RECEIPT,
-}
 
 
 def verify(directory, wheel):
@@ -50,58 +30,9 @@ def verify(directory, wheel):
         "passed wheel wheel_sha256 steps managed_artifact_sha256"
         + (" scenario" if extended else ""),
     )
-    if extended and report["scenario"] not in (
-        "recovered-task-v2",
-        "admission-denial-v3",
-        "interrupted-task-v4",
-        "resolved-task-v5",
-    ):
-        raise ValueError("unknown wheel scenario")
-    stages_expected = STAGES + (
-        (
-            "old-task-after-recovery",
-            "new-task-after-recovery",
-            "new-task-replay",
-            "post-recovery-budget",
-        )
-        if extended
-        else ()
-    )
-    artifacts_expected = ARTIFACTS | (
-        {
-            "managed-state/budget.json.operations/"
-            + hashlib.sha256(b"installed-task-2").hexdigest()
-            + ".json"
-        }
-        if extended
-        else set()
-    )
-    if report.get("scenario") in ("admission-denial-v3", "interrupted-task-v4", "resolved-task-v5"):
-        stages_expected += ("prepare-admission-denial", "denied-task", "denied-task-replay")
-        artifacts_expected |= {
-            "managed-state/budget.json.operations/"
-            + hashlib.sha256(b"installed-denied-1").hexdigest()
-            + ".json"
-        }
-    if report.get("scenario") in ("interrupted-task-v4", "resolved-task-v5"):
-        stages_expected += (
-            "installed-process-exit",
-            "installed-pending-retry",
-            "installed-crash-budget",
-        )
-        artifacts_expected |= {
-            "managed-state/budget.json.operations/"
-            + hashlib.sha256(b"installed-crash-1").hexdigest()
-            + ".json"
-        }
-    if report.get("scenario") == "resolved-task-v5":
-        stages_expected += (
-            "installed-inspect-pending",
-            "installed-reject-stale-close",
-            "installed-close-pending",
-            "installed-inspect-closed",
-            "installed-closed-retry",
-        )
+    if extended and report["scenario"] is None:
+        raise ValueError("explicit null scenario rejected")
+    stages_expected, artifacts_expected = contract(report.get("scenario"))
     if type(report["passed"]) is not bool:
         raise TypeError("passed must be boolean")
     digest(report["wheel_sha256"])
@@ -126,13 +57,7 @@ def verify(directory, wheel):
             or not isinstance(row["stderr"], str)
         ):
             raise ValueError("invalid wheel stage")
-        expected = 3 if name in ("conflicting-task", "installed-reject-repeat-recovery") else 0
-        if name in ("denied-task", "denied-task-replay"):
-            expected = 1
-        if name == "installed-process-exit":
-            expected = 23
-        if name == "installed-reject-stale-close":
-            expected = 3
+        expected = expected_exit(name)
         if row["exit_code"] != expected or row["expected_exit_code"] != expected:
             issues.append(name)
     artifacts = _hash_files(root, manifest)
