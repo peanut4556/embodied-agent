@@ -224,3 +224,56 @@ class CoreRunnerTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     run_suite(unittest.TestSuite(), output, max_skips=budget)
                 self.assertFalse(output.exists())
+
+    def test_duplicate_ids_across_distinct_modules_rejected(self):
+        import sys
+        import types
+        from unittest.mock import patch
+
+        class Shared(unittest.TestCase):
+            def test_example(self):
+                pass
+
+        first, second = (
+            types.ModuleType("test_first_fixture"),
+            types.ModuleType("test_second_fixture"),
+        )
+        first.Shared = Shared
+        second.Shared = Shared
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "manifest"
+            path.write_text("test_first_fixture test_second_fixture")
+            with (
+                patch.dict(sys.modules, {first.__name__: first, second.__name__: second}),
+                self.assertRaisesRegex(ValueError, "duplicate test ID"),
+            ):
+                load_suite(path)
+
+    def test_inventory_exact_ids_and_digest(self):
+        import hashlib
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "manifest"
+            path.write_text("test_runtime")
+            suite = load_suite(path)
+            inventory = suite.ci_inventory
+            ids = inventory["modules"][0]["test_ids"]
+            self.assertEqual(len(ids), len(set(ids)))
+            expected = hashlib.sha256(json.dumps(ids, separators=(",", ":")).encode()).hexdigest()
+            self.assertEqual(inventory["test_ids_sha256"], expected)
+            with contextlib.redirect_stderr(io.StringIO()):
+                report = run_suite(suite, Path(directory) / "out")
+            self.assertTrue(report["execution_inventory_matches"])
+
+    def test_execution_inventory_mismatch_is_not_success(self):
+        class DroppingSuite(unittest.TestSuite):
+            def run(self, result, debug=False):
+                return result
+
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stderr(io.StringIO()):
+            suite = DroppingSuite([unittest.FunctionTestCase(lambda: None)])
+            suite.ci_inventory = {}
+            report = run_suite(suite, Path(directory) / "out")
+            self.assertFalse(report["successful"])
+            self.assertFalse(report["execution_inventory_matches"])
+            self.assertIn("execution_inventory_mismatch", report["policy"]["issues"])

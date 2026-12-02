@@ -612,6 +612,8 @@ embodied-agent/
 
 最新本地 CI 中止处理：[取消状态与退出码](docs/core-ci.md#主动中止与取消状态)，Ctrl-C/SIGTERM 明确记录取消，清理阶段且不再启动总览；324 项核心测试本地通过。
 
+最新 CI 防重复计数：[精确用例清单](docs/core-ci.md#精确用例清单与重复计数防护)，跨模块拒绝重复 ID，保存加载列表并核对实际执行顺序。
+
 ## License
 
 Apache License 2.0。参见 [LICENSE](LICENSE)。

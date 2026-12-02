@@ -12,6 +12,14 @@ import unittest
 from pathlib import Path
 
 
+def test_ids(suite):
+    for item in suite:
+        if isinstance(item, unittest.TestSuite):
+            yield from test_ids(item)
+        else:
+            yield item.id()
+
+
 def load_suite(manifest):
     with Path(manifest).open("rb") as stream:
         data = stream.read(65537)
@@ -29,13 +37,25 @@ def load_suite(manifest):
     loader = unittest.TestLoader()
     suite = unittest.TestSuite()
     inventory = []
+    owners = {}
+    ordered_ids = []
     for name in names:
         module_suite = loader.loadTestsFromName(name)
         if loader.errors:
             raise ValueError(f"module could not be loaded: {name}\n" + "\n".join(loader.errors))
         if module_suite.countTestCases() == 0:
             raise ValueError(f"module contains no test cases: {name}")
-        inventory.append({"module": name, "test_count": module_suite.countTestCases()})
+        ids = list(test_ids(module_suite))
+        if len(ids) != module_suite.countTestCases():
+            raise ValueError(f"inconsistent test enumeration: {name}")
+        for identity in ids:
+            if not isinstance(identity, str) or not identity:
+                raise ValueError("nonempty string test ID required")
+            if identity in owners:
+                raise ValueError(f"duplicate test ID {identity}: {owners[identity]} and {name}")
+            owners[identity] = name
+        ordered_ids.extend(ids)
+        inventory.append({"module": name, "test_count": len(ids), "test_ids": ids})
         suite.addTests(module_suite)
     suite.ci_inventory = {
         "schema": 1,
@@ -43,6 +63,9 @@ def load_suite(manifest):
         "python": sys.version,
         "modules": inventory,
         "planned_tests": suite.countTestCases(),
+        "test_ids_sha256": hashlib.sha256(
+            json.dumps(ordered_ids, separators=(",", ":")).encode()
+        ).hexdigest(),
     }
     return suite
 
@@ -84,9 +107,13 @@ def _validate_max_skips(value):
 
 
 def _run_suite(suite, output, *, max_skips=0):
+    planned = list(test_ids(suite)) if hasattr(suite, "ci_inventory") else None
     started = time.monotonic()
     result = unittest.TextTestRunner(verbosity=2, resultclass=TimedResult).run(suite)
     policy_issues = []
+    inventory_matches = None if planned is None else planned == [r["test"] for r in result.timings]
+    if inventory_matches is False:
+        policy_issues.append("execution_inventory_mismatch")
     non_skipped = result.testsRun - result.skipped_cases
     if non_skipped == 0:
         policy_issues.append("no_non_skipped_test_cases")
@@ -96,6 +123,7 @@ def _run_suite(suite, output, *, max_skips=0):
         "schema": 1,
         "successful": result.wasSuccessful() and not policy_issues,
         "unittest_successful": result.wasSuccessful(),
+        "execution_inventory_matches": inventory_matches,
         "policy": {"max_skips": max_skips, "issues": policy_issues},
         "non_skipped_test_cases": non_skipped,
         "tests_run": result.testsRun,
