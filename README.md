@@ -610,6 +610,8 @@ embodied-agent/
 
 最新本地 CI 时限：[总预算与阶段余量](docs/core-ci.md#本地流水线总时间预算)，耗尽后停止新阶段，单独限制失败总览窗口，记录逐阶段耗时与启动状态。
 
+最新本地 CI 中止处理：[取消状态与退出码](docs/core-ci.md#主动中止与取消状态)，Ctrl-C/SIGTERM 明确记录取消，清理阶段且不再启动总览；324 项核心测试本地通过。
+
 ## License
 
 Apache License 2.0。参见 [LICENSE](LICENSE)。

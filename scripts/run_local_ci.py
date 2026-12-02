@@ -11,6 +11,22 @@ import time
 from pathlib import Path
 
 
+class PipelineInterrupted(KeyboardInterrupt):
+    def __init__(self, signum):
+        super().__init__(f"pipeline interrupted by signal {signum}")
+        self.signum = signum
+
+
+def handle_termination(signum, frame):
+    raise PipelineInterrupted(signum)
+
+
+def exit_code(report):
+    if report.get("cancelled"):
+        return 128 + report["signal"]
+    return 0 if report["passed"] else 1
+
+
 def run_logged(args, *, cwd, env, stdout, timeout=300):
     """Bound a stage and clean its POSIX process group on timeout/interruption."""
     grouped = os.name == "posix"
@@ -75,7 +91,13 @@ def run(output, *, total_timeout=900, stage_timeout=300, summary_timeout=10):
         "budgets_s": {"total": total_timeout, "stage": stage_timeout, "summary": summary_timeout},
     }
 
+    def cancelled(exc):
+        report.update(passed=False, cancelled=True, signal=getattr(exc, "signum", signal.SIGINT))
+
     def stage(name, args):
+        if name == "overview" and report.get("cancelled"):
+            records.append({"name": name, "started": False, "skipped": "pipeline_cancelled"})
+            return
         log = output / (name + ".log")
         row = {"name": name, "command": [str(a) for a in args], "log": log.name}
         records.append(row)
@@ -101,6 +123,9 @@ def run(output, *, total_timeout=900, stage_timeout=300, summary_timeout=10):
             row["exit_code"] = child.returncode
             if child.returncode:
                 raise RuntimeError(f"{name} failed")
+        except KeyboardInterrupt:
+            row["interrupted"] = True
+            raise
         except subprocess.TimeoutExpired:
             row["timed_out"] = True
             row["cleanup_scope"] = "posix_process_group" if os.name == "posix" else "direct_process"
@@ -225,6 +250,8 @@ def run(output, *, total_timeout=900, stage_timeout=300, summary_timeout=10):
         if time.monotonic() > deadline:
             raise TimeoutError("total CI budget exceeded")
         report["passed"] = True
+    except KeyboardInterrupt as exc:
+        cancelled(exc)
     except Exception as exc:  # noqa: BLE001 - persist failures for local CI callers
         report["failure"] = {"type": type(exc).__name__, "message": str(exc)}
     finally:
@@ -240,6 +267,8 @@ def run(output, *, total_timeout=900, stage_timeout=300, summary_timeout=10):
                     "success" if report["passed"] else "failure",
                 ],
             )
+        except KeyboardInterrupt as exc:
+            cancelled(exc)
         except Exception as exc:  # noqa: BLE001 - preserve earlier stage failure
             report["passed"] = False
             report["summary_failure"] = {"type": type(exc).__name__, "message": str(exc)}
@@ -255,11 +284,23 @@ if __name__ == "__main__":
     parser.add_argument("--stage-timeout", type=float, default=300)
     parser.add_argument("--summary-timeout", type=float, default=10)
     args = parser.parse_args()
-    result = run(
-        args.output,
-        total_timeout=args.total_timeout,
-        stage_timeout=args.stage_timeout,
-        summary_timeout=args.summary_timeout,
+    previous_handler = signal.signal(signal.SIGTERM, handle_termination)
+    try:
+        result = run(
+            args.output,
+            total_timeout=args.total_timeout,
+            stage_timeout=args.stage_timeout,
+            summary_timeout=args.summary_timeout,
+        )
+    finally:
+        signal.signal(signal.SIGTERM, previous_handler)
+    print(
+        json.dumps(
+            {
+                "passed": result["passed"],
+                "cancelled": result.get("cancelled", False),
+                "stages": len(result["stages"]),
+            }
+        )
     )
-    print(json.dumps({"passed": result["passed"], "stages": len(result["stages"])}))
-    raise SystemExit(0 if result["passed"] else 1)
+    raise SystemExit(exit_code(result))

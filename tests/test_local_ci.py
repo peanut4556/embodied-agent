@@ -142,3 +142,42 @@ class LocalCITests(unittest.TestCase):
             self.assertFalse(report["stages"][0]["started"])
             self.assertTrue(report["stages"][0]["budget_exhausted"])
             self.assertFalse(report["passed"])
+
+    def test_keyboard_interrupt_stops_summary_and_records_cancellation(self):
+        from scripts.run_local_ci import exit_code
+
+        with tempfile.TemporaryDirectory() as directory:
+            with patch("scripts.run_local_ci.run_logged", side_effect=KeyboardInterrupt) as child:
+                report = run(Path(directory) / "out")
+            self.assertEqual(child.call_count, 1)
+            self.assertTrue(report["cancelled"])
+            self.assertTrue(report["stages"][0]["interrupted"])
+            self.assertEqual(report["stages"][-1]["skipped"], "pipeline_cancelled")
+            self.assertEqual(exit_code(report), 130)
+
+    def test_termination_report_uses_signal_exit_code(self):
+        import signal
+
+        from scripts.run_local_ci import PipelineInterrupted, exit_code
+
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "out"
+            with patch(
+                "scripts.run_local_ci.run_logged", side_effect=PipelineInterrupted(signal.SIGTERM)
+            ):
+                report = run(output)
+            self.assertEqual(exit_code(report), 143)
+            self.assertEqual(report, json.loads((output / "local-ci.json").read_text()))
+
+    def test_summary_interruption_cannot_be_success(self):
+        from scripts.run_local_ci import exit_code
+
+        with tempfile.TemporaryDirectory() as directory:
+            with patch(
+                "scripts.run_local_ci.run_logged",
+                side_effect=[subprocess.CompletedProcess([], 1), KeyboardInterrupt],
+            ):
+                report = run(Path(directory) / "out")
+            self.assertTrue(report["cancelled"])
+            self.assertFalse(report["passed"])
+            self.assertEqual(exit_code(report), 130)
