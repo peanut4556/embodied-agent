@@ -2,10 +2,12 @@
 
 import argparse
 import json
+import math
 import os
 import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 
@@ -45,7 +47,17 @@ def run_logged(args, *, cwd, env, stdout, timeout=300):
         raise
 
 
-def run(output):
+def run(output, *, total_timeout=900, stage_timeout=300, summary_timeout=10):
+    for value in (total_timeout, stage_timeout, summary_timeout):
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+            or value <= 0
+        ):
+            raise ValueError("CI time budgets must be finite positive seconds")
+    started = time.monotonic()
+    deadline = started + total_timeout
     root = Path(__file__).resolve().parents[1]
     output = Path(output).resolve()
     output.mkdir(parents=True, exist_ok=False)
@@ -56,20 +68,35 @@ def run(output):
     )
     python = sys.executable
     records = []
-    report = {"passed": False, "python": sys.version, "stages": records}
+    report = {
+        "passed": False,
+        "python": sys.version,
+        "stages": records,
+        "budgets_s": {"total": total_timeout, "stage": stage_timeout, "summary": summary_timeout},
+    }
 
     def stage(name, args):
         log = output / (name + ".log")
         row = {"name": name, "command": [str(a) for a in args], "log": log.name}
         records.append(row)
+        stage_started = time.monotonic()
+        remaining = max(0, deadline - stage_started)
+        row["remaining_total_s"] = remaining
+        allowed = summary_timeout if name == "overview" else min(stage_timeout, remaining)
+        row["timeout_s"] = allowed
+        row["started"] = False
         try:
+            if allowed <= 0:
+                row["budget_exhausted"] = True
+                raise TimeoutError("total CI budget exhausted before stage launch")
+            row["started"] = True
             with log.open("w") as stream:
                 child = run_logged(
                     row["command"],
                     cwd=root,
                     env=env,
                     stdout=stream,
-                    timeout=300,
+                    timeout=allowed,
                 )
             row["exit_code"] = child.returncode
             if child.returncode:
@@ -78,6 +105,8 @@ def run(output):
             row["timed_out"] = True
             row["cleanup_scope"] = "posix_process_group" if os.name == "posix" else "direct_process"
             raise
+        finally:
+            row["duration_s"] = time.monotonic() - stage_started
 
     def wheel(directory):
         paths = list(directory.glob("*.whl"))
@@ -193,6 +222,8 @@ def run(output):
         (output / "wheel-comparison.json").write_bytes(
             (output / "wheel-comparison.log").read_bytes()
         )
+        if time.monotonic() > deadline:
+            raise TimeoutError("total CI budget exceeded")
         report["passed"] = True
     except Exception as exc:  # noqa: BLE001 - persist failures for local CI callers
         report["failure"] = {"type": type(exc).__name__, "message": str(exc)}
@@ -212,6 +243,7 @@ def run(output):
         except Exception as exc:  # noqa: BLE001 - preserve earlier stage failure
             report["passed"] = False
             report["summary_failure"] = {"type": type(exc).__name__, "message": str(exc)}
+        report["duration_s"] = time.monotonic() - started
         (output / "local-ci.json").write_text(json.dumps(report, indent=2) + "\n")
     return report
 
@@ -219,7 +251,15 @@ def run(output):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True)
+    parser.add_argument("--total-timeout", type=float, default=900)
+    parser.add_argument("--stage-timeout", type=float, default=300)
+    parser.add_argument("--summary-timeout", type=float, default=10)
     args = parser.parse_args()
-    result = run(args.output)
+    result = run(
+        args.output,
+        total_timeout=args.total_timeout,
+        stage_timeout=args.stage_timeout,
+        summary_timeout=args.summary_timeout,
+    )
     print(json.dumps({"passed": result["passed"], "stages": len(result["stages"])}))
     raise SystemExit(0 if result["passed"] else 1)

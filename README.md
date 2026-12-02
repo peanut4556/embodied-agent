@@ -608,6 +608,8 @@ embodied-agent/
 
 最新验收防漏跑：[统一版本合同](docs/core-ci.md#安装验收合同的统一与防漏跑)，生成与复核统一阶段顺序、退出码和产物要求，缺步骤不能写入成功标记。
 
+最新本地 CI 时限：[总预算与阶段余量](docs/core-ci.md#本地流水线总时间预算)，耗尽后停止新阶段，单独限制失败总览窗口，记录逐阶段耗时与启动状态。
+
 ## License
 
 Apache License 2.0。参见 [LICENSE](LICENSE)。

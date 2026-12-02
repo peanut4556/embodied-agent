@@ -101,3 +101,44 @@ class LocalCITests(unittest.TestCase):
             self.assertTrue((root / "ready").exists())
             time.sleep(1.5)
             self.assertFalse((root / "escaped").exists())
+
+    def test_invalid_budgets_do_not_create_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "out"
+            for value in (0, -1, True, float("nan"), float("inf")):
+                with self.assertRaises(ValueError):
+                    run(output, total_timeout=value)
+                self.assertFalse(output.exists())
+
+    def test_remaining_budget_caps_stage_and_summary_is_separate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch(
+                "scripts.run_local_ci.run_logged",
+                side_effect=[
+                    subprocess.CompletedProcess([], 1),
+                    subprocess.CompletedProcess([], 0),
+                ],
+            ) as child:
+                report = run(
+                    Path(directory) / "out", total_timeout=2, stage_timeout=10, summary_timeout=3
+                )
+            self.assertLessEqual(child.call_args_list[0].kwargs["timeout"], 2)
+            self.assertEqual(child.call_args_list[1].kwargs["timeout"], 3)
+            self.assertFalse(report["passed"])
+            self.assertTrue(all(row["duration_s"] >= 0 for row in report["stages"]))
+
+    def test_exhausted_budget_never_launches_business_stage(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with (
+                patch("scripts.run_local_ci.time.monotonic", side_effect=[0, 2, 2, 2, 2, 2]),
+                patch(
+                    "scripts.run_local_ci.run_logged",
+                    return_value=subprocess.CompletedProcess([], 0),
+                ) as child,
+            ):
+                report = run(Path(directory) / "out", total_timeout=1)
+            self.assertEqual(child.call_count, 1)
+            self.assertEqual(report["stages"][0]["name"], "lint")
+            self.assertFalse(report["stages"][0]["started"])
+            self.assertTrue(report["stages"][0]["budget_exhausted"])
+            self.assertFalse(report["passed"])
