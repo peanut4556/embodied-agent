@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from embodied_agent.ci_progress import inspect_progress
+from embodied_agent.ci_report_validation import digest, validate_inventory, validate_report
 from embodied_agent.recovery_json import parse_recovery_json
 
 
@@ -26,15 +27,17 @@ def diagnose(directory):
     root = Path(directory)
     result = {
         "schema": 1,
+        "passed": False,
         "status": "missing",
         "issues": [],
         "progress": None,
         "inventory_checked": False,
+        "report_checked": False,
         "next_step": "Inspect the test stage log.",
     }
 
     def conclude(status, issue, action):
-        result.update(status=status, next_step=action)
+        result.update(status=status, passed=status == "passed", next_step=action)
         if issue:
             result["issues"].append(issue)
         return result
@@ -69,11 +72,11 @@ def diagnose(directory):
                 "incomplete", "test_report_missing", "Recover the complete artifact archive."
             )
         report = read_json(path)
-        if type(report.get("successful")) is not bool:
-            raise ValueError("boolean test result required")
-        count = report.get("tests_run")
-        if type(count) is not int or count < 0:
-            raise ValueError("nonnegative test count required")
+        executed_ids = validate_report(report)
+        result["report_checked"] = True
+        count = report["tests_run"]
+        if digest(executed_ids) != progress["started_ids_sha256"]:
+            raise ValueError("executed test identities disagree with journal")
         if count != progress["finished_tests"] or count != progress["started_tests"]:
             raise ValueError("test count disagrees with journal")
         if report["successful"] != progress["successful"]:
@@ -81,12 +84,10 @@ def diagnose(directory):
         inventory = root / "test-inventory.json"
         if inventory.exists() or inventory.is_symlink():
             planned = read_json(inventory)
-            if type(planned.get("planned_tests")) is not int or planned["planned_tests"] < 0:
-                raise ValueError("invalid planned test count")
-            matches = (
-                planned["planned_tests"] == count
-                and planned.get("test_ids_sha256") == progress["started_ids_sha256"]
-            )
+            planned_ids = validate_inventory(planned)
+            matches = planned_ids == executed_ids
+            if report["execution_inventory_matches"] is not matches:
+                raise ValueError("inventory match flag disagrees with actual identities")
             result["inventory_checked"] = True
             if not matches:
                 # Legitimate fixture failures may prevent planned tests from starting.

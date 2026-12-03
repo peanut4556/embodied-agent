@@ -151,6 +151,13 @@ def run(output, *, total_timeout=900, stage_timeout=300, summary_timeout=10):
         )
         stage("tests", [python, "scripts/run_core_ci.py", "--output", output / "test-results"])
         stage(
+            "core-diagnostics",
+            [python, "-m", "embodied_agent.ci_diagnostics", "--directory", output / "test-results"],
+        )
+        (output / "core-diagnostics.json").write_bytes(
+            (output / "core-diagnostics.log").read_bytes()
+        )
+        stage(
             "lifecycle",
             [
                 python,

@@ -24,9 +24,29 @@ class DiagnosticsTests(unittest.TestCase):
         journal.record("suite_finished")
         journal.record("reports_complete", successful=successful)
         (self.root / "tests.json").write_text(
-            json.dumps({"successful": successful, "tests_run": 1})
+            json.dumps(
+                {
+                    "schema": 1,
+                    "successful": successful,
+                    "unittest_successful": successful,
+                    "tests_run": 1,
+                    "execution_inventory_matches": True,
+                    "non_skipped_test_cases": 1,
+                    "policy": {"max_skips": 0, "issues": []},
+                    "failures": []
+                    if successful
+                    else [{"test": "m.C.test_a", "traceback": "failed"}],
+                    "errors": [],
+                    "skipped": [],
+                    "expected_failures": [],
+                    "unexpected_successes": [],
+                    "test_timings": [{"test": "m.C.test_a", "duration_s": 0.1}],
+                }
+            )
         )
         inventory = {
+            "schema": 1,
+            "modules": [{"module": "m", "test_count": 1, "test_ids": ["m.C.test_a"]}],
             "planned_tests": 1,
             "test_ids_sha256": hashlib.sha256(
                 json.dumps(["m.C.test_a"], separators=(",", ":")).encode()
@@ -103,9 +123,24 @@ class DiagnosticsTests(unittest.TestCase):
 
     def test_failed_partial_inventory_is_diagnostic(self):
         self.complete(False)
+        ids = ["m.C.test_a", "m.C.test_b"]
         (self.root / "test-inventory.json").write_text(
-            '{"planned_tests":2,"test_ids_sha256":"different"}'
+            json.dumps(
+                {
+                    "schema": 1,
+                    "planned_tests": 2,
+                    "modules": [{"module": "m", "test_count": 2, "test_ids": ids}],
+                    "test_ids_sha256": hashlib.sha256(
+                        json.dumps(ids, separators=(",", ":")).encode()
+                    ).hexdigest(),
+                }
+            )
         )
+        path = self.root / "tests.json"
+        report = json.loads(path.read_text())
+        report["execution_inventory_matches"] = False
+        report["policy"]["issues"] = ["execution_inventory_mismatch"]
+        path.write_text(json.dumps(report))
         result = diagnose(self.root)
         self.assertEqual(result["status"], "failed")
         self.assertIn("execution_inventory_mismatch", result["issues"])
@@ -132,3 +167,106 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertNotIn("<script>", text)
         self.assertIn("&lt;script&gt;", text)
         self.assertIn("started: 1; finished: 0", text)
+
+    def test_success_cannot_hide_failure_or_unexpected_success(self):
+        self.complete()
+        path = self.root / "tests.json"
+        original = json.loads(path.read_text())
+        for field, value in (
+            ("failures", [{"test": "m.C.test_a", "traceback": "failure"}]),
+            ("errors", [{"test": "m.C.test_a", "traceback": "error"}]),
+            ("unexpected_successes", ["m.C.test_a"]),
+            ("unittest_successful", False),
+        ):
+            with self.subTest(field=field):
+                path.write_text(json.dumps(dict(original, **{field: value})))
+                self.assertEqual(diagnose(self.root)["status"], "invalid")
+
+    def test_policy_recomputed_from_skip_and_inventory_facts(self):
+        self.complete()
+        path = self.root / "tests.json"
+        original = json.loads(path.read_text())
+        for update in (
+            {"skipped": [{"test": "m.C.test_a", "reason": "skip"}]},
+            {"non_skipped_test_cases": 0},
+            {"execution_inventory_matches": False},
+            {"policy": {"max_skips": True, "issues": []}},
+            {"policy": {"max_skips": 0, "issues": ["invented"]}},
+        ):
+            path.write_text(json.dumps(dict(original, **update)))
+            self.assertEqual(diagnose(self.root)["status"], "invalid")
+
+    def test_timing_identity_and_duration_validation(self):
+        self.complete()
+        path = self.root / "tests.json"
+        original = json.loads(path.read_text())
+        for timings in (
+            [],
+            [{"test": "other.C.test", "duration_s": 0}],
+            [{"test": "m.C.test_a", "duration_s": -1}],
+            [{"test": "m.C.test_a", "duration_s": True}],
+        ):
+            path.write_text(json.dumps(dict(original, test_timings=timings)))
+            self.assertEqual(diagnose(self.root)["status"], "invalid")
+
+    def test_inventory_contents_cannot_reuse_old_digest(self):
+        self.complete()
+        path = self.root / "test-inventory.json"
+        original = json.loads(path.read_text())
+        for modules in (
+            [],
+            [{"module": "m", "test_count": 2, "test_ids": ["m.C.test_a"]}],
+            [{"module": "m", "test_count": 1, "test_ids": ["other.C.test"]}],
+            original["modules"] * 2,
+        ):
+            path.write_text(json.dumps(dict(original, modules=modules)))
+            self.assertEqual(diagnose(self.root)["status"], "invalid")
+
+    def test_real_fixture_failure_remains_failure(self):
+        from scripts.run_core_ci import run_suite
+
+        class Fixture(unittest.TestCase):
+            @classmethod
+            def setUpClass(cls):
+                raise RuntimeError("intentional fixture failure")
+
+            def test_never(self):
+                pass
+
+        output = self.root / "fixture"
+        run_suite(unittest.defaultTestLoader.loadTestsFromTestCase(Fixture), output)
+        result = diagnose(output)
+        self.assertEqual(result["status"], "failed")
+        self.assertTrue(result["report_checked"])
+
+    def test_real_allowed_subtest_skip_and_expected_failure(self):
+        from scripts.run_core_ci import run_suite
+
+        class Fixture(unittest.TestCase):
+            def test_subtest(self):
+                with self.subTest(value=1):
+                    self.skipTest("optional")
+                with self.subTest(value=2):
+                    self.assertTrue(True)
+
+            @unittest.expectedFailure
+            def test_expected(self):
+                self.fail("known issue")
+
+        output = self.root / "allowed"
+        run_suite(unittest.defaultTestLoader.loadTestsFromTestCase(Fixture), output, max_skips=1)
+        self.assertEqual(diagnose(output)["status"], "passed")
+
+    def test_missing_schema_and_malformed_outcomes_rejected(self):
+        self.complete()
+        path = self.root / "tests.json"
+        original = json.loads(path.read_text())
+        for update in (
+            {"schema": True},
+            {"schema": 2},
+            {"errors": None},
+            {"skipped": [{}]},
+            {"test_timings": "invalid"},
+        ):
+            path.write_text(json.dumps(dict(original, **update)))
+            self.assertEqual(diagnose(self.root)["status"], "invalid")

@@ -45,6 +45,8 @@ jobs:
           python -m ruff format --check src/embodied_agent scripts tests 2>&1 | tee outputs/ci/format.log
       - name: Core regression suite
         run: make ci-report CI_PYTHON=python CI_REPORT_DIR=outputs/ci/test-results 2>&1 | tee outputs/ci/tests.log
+      - name: Reconcile core test artifacts
+        run: python -m embodied_agent.ci_diagnostics --directory outputs/ci/test-results > outputs/ci/core-diagnostics.json
       - name: Recalibration lifecycle acceptance
         run: python scripts/validate_recalibration_lifecycle.py --output outputs/ci/lifecycle 2>&1 | tee outputs/ci/lifecycle.log
       - name: Verify recorded evidence and assertions

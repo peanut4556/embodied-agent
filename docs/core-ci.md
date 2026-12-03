@@ -394,3 +394,19 @@ PYTHONPATH=src .venv/bin/python -m embodied_agent.ci_diagnostics \
 新增九项测试覆盖只读成功核对、缺失/未完成、计数与标记/清单冲突、运行器错误优先、CLI 退出码、时间字段异常、缺文件/符号链接、失败执行未完成清单以及摘要中的测试 ID 转义。
 
 本轮完整本地 CI 13 阶段通过，354 个唯一核心测试通过零跳过及执行清单一致性门槛；诊断命令对真实输出返回 passed，inventory_checked 为 true，开始/结束计数均为 354。两条构建路径各完成 32 阶段安装验收，内容比较和证据复核通过。完整结果位于 outputs/evaluations/local-ci-diagnostics-v2；云端执行仍待 push 后确认。
+
+## 核心报告语义复算与 CI 一致性门槛
+
+诊断入口现在不仅核对顶层标记，还验证 schema 1 的报告字段，并根据 failures、errors、unexpected_successes 复算 unittest_successful；根据跳过预算、非跳过用例数和执行清单匹配标记复算 policy.issues，再核对最终 successful。因此“成功标记为真但失败列表非空”、遗漏门槛问题、布尔值冒充整数等输入会返回 invalid，不再仅依赖报告的自述结论。
+
+逐用例计时列表必须与 tests_run 等长，测试 ID 非空且不重复，耗时必须有限非负；执行 ID 顺序摘要要匹配进度日志。清单存在时，进一步展开 modules 中的 test_ids，检查模块名和用例 ID 唯一、模块计数、总计划数及摘要与实际内容一致，再逐项比较计划 ID 与执行 ID。execution_inventory_matches 也必须等于实际比较结果，不能自行声称匹配。
+
+子测试的错误 ID 和 fixture 错误 ID 可能不是普通顶层用例 ID，因此不强行要求所有结果事件逐项出现在计时列表中；expectedFailure 不等于普通失败，跳过子测试也不等于整个父用例跳过。校验保留这些 unittest 语义。成功标记、政策字段、报告结构等强约束均按当前 schema 1 验证；只有最少字段的手工报告将返回 invalid。没有计划清单的 API 运行仍可核对，inventory_checked 保持 false。
+
+诊断 JSON 新增 passed 与 report_checked；passed 只在 status 为 passed 时为 true，report_checked 表示内部报告校验已完成，后续清单或日志比较仍可能失败。工具依旧只读，不验证签名、断言质量、覆盖率或所有字段之间的任意语义关系，也不重新执行测试。
+
+本地与云端流水线现在在核心测试成功后自动运行诊断，退出非零即阻止后续构建/验收。成功诊断保存 core-diagnostics.json，并在总览新增 Core artifact consistency 条目。本地失败诊断的原始输出保留在 core-diagnostics.log；云端直接保存到 JSON。若测试阶段本身失败，流水线不会再自动执行该业务阶段，可以对已有结果手动运行只读诊断；缺少诊断报告不解释为通过。
+
+新增七项测试覆盖成功标记掩盖失败、策略复算、执行身份/耗时异常、清单内容与摘要不符、真实 fixture 失败、允许的子测试跳过与预期失败、错误 schema 和畸形结果。已有九项诊断测试的输入也升级为完整 schema，避免仅用极简字段测试通过路径。
+
+本轮完整本地 CI 14 阶段通过，361 个唯一核心测试零失败、零错误、零跳过且执行清单一致；新增诊断阶段 passed、report_checked、inventory_checked 均为 true。两条构建路径各完成 32 阶段安装验收，内容比较与证据复核通过；workflow YAML 解析和差异检查通过。报告位于 outputs/evaluations/local-ci-consistency-v1，云端执行仍待 push 后确认。

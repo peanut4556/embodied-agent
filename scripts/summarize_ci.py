@@ -16,6 +16,7 @@ REPORTS = (
     ("Installed wheel", "wheel-check/wheel-verification.json", ("passed",)),
     ("Wheel evidence", "wheel-evidence.json", ("result", "verified")),
     ("Source rebuild", "sdist-check/sdist-verification.json", ("passed",)),
+    ("Core artifact consistency", "core-diagnostics.json", ("passed",)),
     ("Wheel payload comparison", "wheel-comparison.json", ("result", "equivalent")),
 )
 
