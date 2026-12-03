@@ -424,3 +424,24 @@ PYTHONPATH=src .venv/bin/python -m embodied_agent.ci_diagnostics \
 新增七项回归覆盖失败后诊断和 JSON 保留、诊断成功不清除原始失败、测试及诊断连续超时、测试取消、正常诊断失败不重试、诊断取消、真实运行器错误到诊断与总览闭环。真实子进程用不存在的测试模块触发加载失败，确认 runner_error 诊断落盘，总览显示失败，且没有构建日志；环境/lint/format 在该专用用例中使用替身，完整真实流水线另行验证。
 
 本轮完整本地 CI 14 阶段通过，368 个唯一核心测试零失败、零错误、零跳过且执行清单一致；报告一致性诊断通过。两条构建路径各完成 32 阶段安装验收，内容比较与证据复核通过；工作流 YAML 及诊断触发条件检查通过。完整结果位于 outputs/evaluations/local-ci-failure-diagnostics-v1；云端运行仍待 push 后确认。
+
+## 失败摘要与独立 Markdown 总览
+
+总览除了阶段状态表，现在会为 failed、invalid、incomplete 阶段生成 Failure inspection 区域，展示状态原因、证据路径和可用的失败摘录。环境预检列出缺失/不匹配工具的期望及实际版本；核心测试列出失败、错误、意外成功的用例 ID 和门槛问题；运行器错误优先指向 runner-error.json，展示阶段、异常类型和 traceback 最后一行；一致性诊断展示 issue 与 detail。
+
+每阶段最多六条摘录、每条最多 500 字符，单条被截断时标记 truncated；原始列表可能还有未展示条目，应打开证据文件查看全量内容。显示前使用 HTML 转义并放入 pre 元素，避免测试 ID、错误信息中的标签和 Markdown 改变摘要结构。未通过的阶段保留 details 和 evidence 字段到 overview.json，供后续工具读取；全部通过时不生成失败区域。缺失报告只合并显示数量，不将尚未运行的每个后续阶段解释为新的独立失败。
+
+摘要是对报告的摘录，不推断根因、不生成自动修复命令、不重跑任务，也不改变原有流水线结论。未支持专用摘录的构建/验收报告仍显示状态原因和证据路径。畸形的可选细节被忽略；runner-error 文件无法读取时仍保留失败状态并说明细节不可读，避免摘要生成中断。读取报告统一拒绝符号链接和非普通文件，继续沿用 4 MiB 上限。
+
+脚本新增 overview.md 文件，与输出到标准输出的 Markdown 内容完全一致；本地输出目录和 GitHub 既有归档会自动包含该文件。可以下载后直接阅读，不必从 overview.log 或作业页面复制摘要：
+
+```sh
+PYTHONPATH=src .venv/bin/python scripts/summarize_ci.py \
+  --directory outputs/evaluations/local-ci-failure-overview-v1 --job-status success
+```
+
+重建摘要会覆盖 overview.json 和 overview.md，不修改底层测试、诊断和证据报告。job-status 应填写已知的实际状态；无法确认时保持默认 unknown，不能从报告标记推定整个作业成功。
+
+新增七项测试覆盖环境版本摘录、数量与长度上限及转义、运行器错误优先、错误细节无法解析、诊断问题和畸形字段、全通过时无失败区域，以及 CLI 文件与标准输出完全一致。
+
+本轮完整本地 CI 14 阶段通过，375 个唯一核心测试零失败、零错误、零跳过且执行清单一致；报告诊断通过，overview.md 与总览标准输出逐字节一致。两条构建路径各完成 32 阶段安装验收，内容比较与证据复核通过。结果位于 outputs/evaluations/local-ci-failure-overview-v1；云端执行仍待 push 后确认。

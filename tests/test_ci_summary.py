@@ -48,3 +48,113 @@ class SummaryTests(unittest.TestCase):
             self.assertEqual(collect(self.root)["stages"][1]["status"], "invalid")
         path.write_text('{"successful":false}')
         self.assertEqual(collect(self.root)["stages"][1]["status"], "failed")
+
+    def test_environment_mismatch_details(self):
+        (self.root / "environment.json").write_text(
+            json.dumps(
+                {
+                    "passed": False,
+                    "python_supported": False,
+                    "tools": [
+                        {"name": "wheel", "expected": "1", "installed": "2", "status": "mismatch"}
+                    ],
+                }
+            )
+        )
+        result = collect(self.root, "failure")
+        text = render(result)
+        self.assertIn("wheel: expected=1, installed=2", text)
+        self.assertIn("Python version is below", text)
+        self.assertEqual(result["stages"][0]["evidence"], "environment.json")
+
+    def test_failure_ids_are_bounded_and_escaped(self):
+        self.populate()
+        path = self.root / "test-results/tests.json"
+        path.write_text(
+            json.dumps(
+                {
+                    "successful": False,
+                    "failures": [{"test": "<script>" + "x" * 600} for _ in range(20)],
+                }
+            )
+        )
+        result = collect(self.root, "failure")
+        details = result["stages"][1]["details"]
+        self.assertEqual(len(details), 6)
+        self.assertTrue(all(len(d["text"]) <= 500 and d["truncated"] for d in details))
+        text = render(result)
+        self.assertNotIn("<script>", text)
+        self.assertIn("&lt;script&gt;", text)
+        self.assertIn("[truncated]", text)
+
+    def test_runner_error_replaces_test_details(self):
+        self.populate()
+        (self.root / "test-results/runner-error.json").write_text(
+            json.dumps(
+                {
+                    "phase": "load",
+                    "cause_type": "ValueError",
+                    "traceback": "Traceback\nValueError: missing module",
+                }
+            )
+        )
+        row = collect(self.root)["stages"][1]
+        self.assertEqual(row["evidence"], "test-results/runner-error.json")
+        self.assertIn(
+            {"kind": "traceback_tail", "text": "ValueError: missing module", "truncated": False},
+            row["details"],
+        )
+
+    def test_invalid_runner_details_do_not_break_summary(self):
+        self.populate()
+        (self.root / "test-results/runner-error.json").write_text("broken")
+        row = collect(self.root)["stages"][1]
+        self.assertEqual(row["status"], "failed")
+        self.assertEqual(row["details"], [])
+        self.assertIn("unreadable", row["reason"])
+
+    def test_diagnostic_issues_and_malformed_optional_fields(self):
+        self.populate()
+        path = self.root / "core-diagnostics.json"
+        path.write_text(
+            json.dumps(
+                {
+                    "passed": False,
+                    "issues": ["artifact_inconsistent_or_invalid", {}],
+                    "detail": "count disagrees",
+                }
+            )
+        )
+        row = next(
+            r for r in collect(self.root)["stages"] if r["stage"] == "Core artifact consistency"
+        )
+        self.assertEqual(len(row["details"]), 2)
+        path.write_text(json.dumps({"passed": False, "issues": {}, "detail": 123}))
+        row = next(
+            r for r in collect(self.root)["stages"] if r["stage"] == "Core artifact consistency"
+        )
+        self.assertEqual(row["details"], [])
+        self.assertEqual(row["status"], "failed")
+
+    def test_passing_reports_have_no_failure_section(self):
+        self.populate()
+        result = collect(self.root, "success")
+        self.assertNotIn("Failure inspection", render(result))
+        self.assertNotIn("Missing reports:", render(result))
+
+    def test_cli_saves_same_markdown_as_stdout(self):
+        import contextlib
+        import io
+        from unittest.mock import patch
+
+        from scripts.summarize_ci import main
+
+        self.populate()
+        stream = io.StringIO()
+        with (
+            patch("sys.argv", ["summarize_ci", "--directory", str(self.root)]),
+            contextlib.redirect_stdout(stream),
+        ):
+            main()
+        self.assertEqual((self.root / "overview.md").read_text(), stream.getvalue())
+        self.assertTrue((self.root / "overview.json").exists())

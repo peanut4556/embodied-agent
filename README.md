@@ -626,6 +626,8 @@ embodied-agent/
 
 最新失败处理：[测试失败后自动诊断](docs/core-ci.md#测试失败后的自动诊断与证据保留)，独立限制收尾时间、保留非零诊断输出和原始原因，取消时不启动额外进程。
 
+最新排查体验：[失败摘要与 Markdown 总览](docs/core-ci.md#失败摘要与独立-markdown-总览)，汇集失败用例、工具版本和运行器异常，提供证据路径，并归档独立 overview.md。
+
 ## License
 
 Apache License 2.0。参见 [LICENSE](LICENSE)。

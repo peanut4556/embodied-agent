@@ -22,11 +22,66 @@ REPORTS = (
 
 
 def read_report(path):
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("regular report required")
     with path.open("rb") as stream:
         raw = stream.read(4 * 1024 * 1024 + 1)
     if len(raw) > 4 * 1024 * 1024:
         raise ValueError("report too large")
     return parse_recovery_json(raw.decode("utf-8"))
+
+
+def failure_details(relative, report):
+    """Extract bounded diagnostic excerpts, without interpreting traceback causes."""
+    details = []
+
+    def add(kind, value):
+        if isinstance(value, str) and value and len(details) < 6:
+            details.append({"kind": kind, "text": value[:500], "truncated": len(value) > 500})
+
+    if not isinstance(report, dict):
+        return details
+    if relative == "environment.json":
+        tools = report.get("tools")
+        if isinstance(tools, list):
+            for tool in tools:
+                if (
+                    isinstance(tool, dict)
+                    and tool.get("status") in ("missing", "mismatch")
+                    and all(
+                        tool.get(k) is None or isinstance(tool.get(k), str)
+                        for k in ("name", "expected", "installed")
+                    )
+                ):
+                    add(
+                        "tool",
+                        f"{tool.get('name')}: expected={tool.get('expected')}, installed={tool.get('installed')} ({tool['status']})",
+                    )
+        if report.get("python_supported") is False:
+            add("python", "Python version is below the supported minimum.")
+    elif relative == "test-results/tests.json":
+        for category in ("failures", "errors", "unexpected_successes"):
+            entries = report.get(category)
+            if isinstance(entries, list):
+                for item in entries:
+                    add(category, item.get("test") if isinstance(item, dict) else item)
+        policy = report.get("policy")
+        if isinstance(policy, dict) and isinstance(policy.get("issues"), list):
+            for issue in policy["issues"]:
+                add("policy", issue)
+    elif relative == "test-results/runner-error.json":
+        add("phase", report.get("phase"))
+        add("exception", report.get("cause_type"))
+        trace = report.get("traceback")
+        if isinstance(trace, str) and trace.strip():
+            add("traceback_tail", trace.rstrip().splitlines()[-1])
+    elif relative == "core-diagnostics.json":
+        issues = report.get("issues")
+        if isinstance(issues, list):
+            for issue in issues:
+                add("issue", issue)
+        add("detail", report.get("detail"))
+    return details
 
 
 def collect(root, job_status="unknown"):
@@ -37,6 +92,8 @@ def collect(root, job_status="unknown"):
     for label, relative, keys in REPORTS:
         path = root / relative
         progress = None
+        details = []
+        evidence = relative
         status = "missing"
         reason = "No report; stage may not have run."
         try:
@@ -53,6 +110,8 @@ def collect(root, job_status="unknown"):
                     raise ValueError("result flag must be boolean")
                 status = "passed" if value else "failed"
                 reason = "Recorded result flag."
+                if not value:
+                    details = failure_details(relative, report)
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
             status, reason = "invalid", "Report could not be parsed or validated."
         if relative == "test-results/tests.json":
@@ -73,7 +132,15 @@ def collect(root, job_status="unknown"):
             and (root / "test-results/runner-error.json").exists()
         ):
             status, reason = "failed", "Runner error report exists; overrides test result."
+            evidence = "test-results/runner-error.json"
+            try:
+                details = failure_details(evidence, read_report(root / evidence))
+            except (OSError, ValueError, TypeError):
+                details = []
+                reason += " Runner error details are unreadable."
         row = {"stage": label, "report": relative, "status": status, "reason": reason}
+        if status != "passed":
+            row.update(details=details, evidence=evidence)
         if progress is not None:
             row["progress"] = progress
         rows.append(row)
@@ -96,6 +163,43 @@ def render(report):
     ]
     for row in report["stages"]:
         lines.append(f"| {row['stage']} | {row['status']} | `{row['report']}` |")
+    problems = [r for r in report["stages"] if r["status"] in ("failed", "invalid", "incomplete")]
+    if problems:
+        lines.extend(
+            [
+                "",
+                "### Failure inspection",
+                "",
+                "These are recorded observations, not an inferred root cause.",
+            ]
+        )
+        for row in problems:
+            lines.extend(
+                [
+                    "",
+                    "#### " + row["stage"],
+                    "",
+                    row.get("reason", "Inspect the stage log."),
+                    "",
+                    "Evidence: <code>"
+                    + html.escape(row.get("evidence", row["report"]))
+                    + "</code>.",
+                ]
+            )
+            for detail in row.get("details", []):
+                text = detail["kind"] + ": " + detail["text"]
+                if detail["truncated"]:
+                    text += " [truncated]"
+                lines.append("<pre>" + html.escape(text) + "</pre>")
+            lines.append("Inspect the evidence file and corresponding stage log before rerunning.")
+    missing = sum(row["status"] == "missing" for row in report["stages"])
+    if missing:
+        lines.extend(
+            [
+                "",
+                f"Missing reports: {missing}; stages may not have run or artifacts may be incomplete.",
+            ]
+        )
     for row in report["stages"]:
         progress = row.get("progress")
         if progress is not None:
@@ -135,7 +239,9 @@ def main():
     root.mkdir(parents=True, exist_ok=True)
     report = collect(root, args.job_status)
     (root / "overview.json").write_text(json.dumps(report, indent=2) + "\n")
-    print(render(report))
+    markdown = render(report)
+    (root / "overview.md").write_text(markdown, encoding="utf-8")
+    print(markdown, end="")
 
 
 if __name__ == "__main__":
