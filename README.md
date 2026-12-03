@@ -616,6 +616,8 @@ embodied-agent/
 
 最新 CI 环境证据：[工具版本预检](docs/core-ci.md#ci-工具环境预检与版本证据)，在测试和构建前拒绝缺包或固定版本不匹配，并归档解释器、平台和依赖文件摘要。
 
+最新测试报告交付：[JUnit XML](docs/core-ci.md#junit-xml-测试报告交付)，导出逐用例耗时、子测试失败、fixture 错误和独立门槛结果，便于 CI 工具导入。
+
 ## License
 
 Apache License 2.0。参见 [LICENSE](LICENSE)。

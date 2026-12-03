@@ -9,6 +9,7 @@ import sys
 import time
 import traceback
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 
@@ -94,6 +95,84 @@ class TimedResult(unittest.TextTestResult):
         super().stopTest(test)
 
 
+def xml_text(value):
+    """Replace characters forbidden by XML 1.0, including lone surrogates."""
+    return re.sub(
+        r"[^\x09\x0a\x0d\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]", "\ufffd", str(value)
+    )
+
+
+def write_junit(output, result=None, *, policy_issues=(), runner_error=None):
+    """Export top-level cases; fixture and policy failures remain explicit."""
+    root = ET.Element("testsuites")
+    suite = ET.SubElement(root, "testsuite", name="core")
+    cases = {}
+
+    def case(identity, duration=0):
+        if identity not in cases:
+            classname, _, name = identity.rpartition(".")
+            cases[identity] = ET.SubElement(
+                suite,
+                "testcase",
+                classname=xml_text(classname),
+                name=xml_text(name or identity),
+                time=f"{duration:.6f}",
+            )
+        return cases[identity]
+
+    def outcome(test, kind, message, detail=""):
+        # unittest subtests expose their parent; keep CI counts at top-level cases.
+        identity = getattr(test, "test_case", test).id()
+        node = ET.SubElement(case(identity), kind, message=xml_text(message))
+        node.text = xml_text(detail)
+
+    if result is not None:
+        for row in result.timings:
+            case(row["test"], row["duration_s"])
+        for test, trace in result.failures:
+            outcome(test, "failure", test.id(), trace)
+        for test, trace in result.errors:
+            outcome(test, "error", test.id(), trace)
+        for test, reason in result.skipped:
+            outcome(test, "skipped", reason)
+        for test, trace in result.expectedFailures:
+            outcome(test, "skipped", "expected failure", trace)
+        for test in result.unexpectedSuccesses:
+            outcome(test, "failure", "unexpected success")
+    if policy_issues:
+        policy = ET.SubElement(root, "testsuite", name="ci-policy")
+        for issue in policy_issues:
+            item = ET.SubElement(policy, "testcase", classname="ci.policy", name=issue, time="0")
+            ET.SubElement(item, "failure", message=issue)
+    if runner_error is not None:
+        item = ET.SubElement(
+            suite, "testcase", classname="ci.runner", name=runner_error["phase"], time="0"
+        )
+        node = ET.SubElement(item, "error", message=xml_text(runner_error["cause_type"]))
+        node.text = xml_text(runner_error["traceback"])
+    totals = {key: 0 for key in ("tests", "failures", "errors", "skipped")}
+    elapsed = 0.0
+    for group in root:
+        counts = {"tests": len(group), "failures": 0, "errors": 0, "skipped": 0}
+        duration = sum(float(item.get("time")) for item in group)
+        for item in group:
+            # A failing subtest must win over a skipped sibling in CI viewers.
+            if item.find("error") is not None or item.find("failure") is not None:
+                for skip in list(item.findall("skipped")):
+                    item.remove(skip)
+            for kind, key in (("failure", "failures"), ("error", "errors"), ("skipped", "skipped")):
+                counts[key] += item.find(kind) is not None
+        group.attrib.update({key: str(value) for key, value in counts.items()})
+        group.set("time", f"{duration:.6f}")
+        for key in totals:
+            totals[key] += counts[key]
+        elapsed += duration
+    root.attrib.update({key: str(value) for key, value in totals.items()})
+    root.set("time", f"{elapsed:.6f}")
+    ET.indent(root)
+    ET.ElementTree(root).write(Path(output) / "junit.xml", encoding="utf-8", xml_declaration=True)
+
+
 def run_suite(suite, output, *, max_skips=0):
     _validate_max_skips(max_skips)
     output = Path(output)
@@ -139,6 +218,7 @@ def _run_suite(suite, output, *, max_skips=0):
         "slowest_tests": sorted(result.timings, key=lambda r: (-r["duration_s"], r["test"]))[:10],
     }
     (output / "tests.json").write_text(json.dumps(report, indent=2) + "\n")
+    write_junit(output, result, policy_issues=policy_issues)
     lines = [
         "## Core regression results",
         "",
@@ -150,7 +230,7 @@ def _run_suite(suite, output, *, max_skips=0):
             f"unexpected successes: {len(result.unexpectedSuccesses)}."
         ),
         "",
-        "Detailed test identifiers and tracebacks are in the tests.json artifact.",
+        "Detailed test identifiers and tracebacks are in tests.json; JUnit consumers can use junit.xml.",
     ]
     lines.extend(
         [
@@ -188,6 +268,7 @@ def run_manifest(manifest, output, *, max_skips=0):
             "traceback": traceback.format_exc(),
         }
         (output / "runner-error.json").write_text(json.dumps(report, indent=2) + "\n")
+        write_junit(output, runner_error=report)
         (output / "summary.md").write_text(
             "## Core regression results\n\nResult: RUNNER ERROR\n\n"
             "The suite did not complete normally. See runner-error.json and the job log.\n"
