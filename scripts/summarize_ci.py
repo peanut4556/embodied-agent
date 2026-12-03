@@ -1,6 +1,7 @@
 """Render bounded CI report status without replacing GitHub's job conclusion."""
 
 import argparse
+import html
 import json
 from pathlib import Path
 
@@ -94,6 +95,25 @@ def render(report):
     ]
     for row in report["stages"]:
         lines.append(f"| {row['stage']} | {row['status']} | `{row['report']}` |")
+    for row in report["stages"]:
+        progress = row.get("progress")
+        if progress is not None:
+            lines.extend(
+                [
+                    "",
+                    "### Core test progress",
+                    "",
+                    (
+                        f"Phase: {progress['phase']}; started: {progress['started_tests']}; "
+                        f"finished: {progress['finished_tests']}."
+                    ),
+                    "Last recorded elapsed time: " + f"{progress['elapsed_s']:.3f} s.",
+                    "Active test: <code>"
+                    + html.escape(progress["active_test"] or "none")
+                    + "</code>",
+                    "This snapshot does not determine whether a process is still running.",
+                ]
+            )
     lines += [
         "",
         "Missing or incomplete is not passing. Inspect progress.jsonl and job logs.",

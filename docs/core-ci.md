@@ -373,3 +373,24 @@ case_finished 表示 unittest 的 stopTest 回调已到达，不能独立解释�
 新增七项测试覆盖正常计数、尾行截断、非法序号与转换、残留成功报告覆盖、真实进程 os._exit(23)、大小/符号链接/重复创建约束以及失败完成标记。真实退出测试确认当前测试 ID 已落盘、完成数为零且没有最终 tests.json。只检测观测到的进度，不保证强制终止时总能写出最终状态，也不证明日志没有被人为修改。
 
 本轮完整本地 CI 13 阶段通过，345 个唯一核心测试零失败、零错误、零跳过且执行清单一致；进度日志开始数与结束数均为 345，无活动用例和截断尾行。两条构建路径各完成 32 阶段安装验收，包内容比较与证据复核通过。报告位于 outputs/evaluations/local-ci-progress-v1；GitHub 云端仍待 push 后确认。
+
+## 只读核心测试诊断命令
+
+进度日志现已配套诊断入口，可对本地报告或解压后的云端报告进行交叉检查。参数指向 **test-results 目录**，不是整个流水线目录：
+
+```sh
+PYTHONPATH=src .venv/bin/python -m embodied_agent.ci_diagnostics \
+  --directory outputs/evaluations/local-ci-diagnostics-v2/test-results
+```
+
+命令只读文件，不导入或运行报告中的测试，不重跑任务，不修改原始结果。标准输出为 JSON，包含 status、issues、progress、inventory_checked 和 next_step。状态含义：passed 表示当前核对范围内证据一致；failed 表示运行器或测试/门槛明确失败；incomplete 表示未记录报告完成或完成后缺少最终结果；missing 表示缺少进度日志（也可能是旧版报告）；invalid 表示文件无效或证据相互矛盾。退出码分别为通过 0、失败/不完整/缺失 1、无效 3。
+
+诊断首先检查 runner-error，再核对日志状态和最终 tests.json：成功标记须一致，tests_run 必须是非负整数并匹配开始/结束计数，空执行不能通过。存在 test-inventory.json 时，核对 planned_tests 和按启动顺序计算的用例 ID 摘要。成功运行与清单不一致视为 invalid；失败运行可能因 fixture 错误未执行全部计划用例，保留 failed 并附加 execution_inventory_mismatch。没有清单的 API 运行可诊断，但 inventory_checked 明确为 false；命令不将旧报告缺少日志解释为成功。
+
+进度解析新增 elapsed_s 校验：必须是有限、非负、非布尔数值，且随事件不递减。额外返回最后记录的 elapsed_s 与 started_ids_sha256，用于跨报告核对。最后记录耗时不是当前墙钟时间，不能据此判断进程仍运行、卡死或已退出。总览 Markdown 增加执行阶段、开始/结束数和活动用例，测试标识作 HTML 转义，避免影响摘要页面显示。
+
+读取的 JSON 文件各限 4 MiB，拒绝文件符号链接；诊断入口也拒绝直接指定符号链接目录。不承诺抵御并发替换文件或所有祖先路径重定向。该命令不是签名认证，也不会复核 JUnit 全部内容、源码版本或其他流水线阶段，因此 passed 不等于整个 CI 作业通过。应在进程停止或下载完整归档后诊断，正在写入的文件可暂时呈现 incomplete/invalid。
+
+新增九项测试覆盖只读成功核对、缺失/未完成、计数与标记/清单冲突、运行器错误优先、CLI 退出码、时间字段异常、缺文件/符号链接、失败执行未完成清单以及摘要中的测试 ID 转义。
+
+本轮完整本地 CI 13 阶段通过，354 个唯一核心测试通过零跳过及执行清单一致性门槛；诊断命令对真实输出返回 passed，inventory_checked 为 true，开始/结束计数均为 354。两条构建路径各完成 32 阶段安装验收，内容比较和证据复核通过。完整结果位于 outputs/evaluations/local-ci-diagnostics-v2；云端执行仍待 push 后确认。

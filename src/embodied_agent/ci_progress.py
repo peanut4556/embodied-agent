@@ -1,6 +1,8 @@
 """Append-only core-test progress, for diagnosis rather than success authority."""
 
+import hashlib
 import json
+import math
 import time
 from pathlib import Path
 
@@ -41,6 +43,8 @@ def inspect_progress(path):
     started = finished = 0
     phase = "empty"
     successful = None
+    elapsed = 0.0
+    identities = []
     for index, line in enumerate(lines, 1):
         row = parse_recovery_json(line.decode("utf-8"))
         if (
@@ -49,6 +53,10 @@ def inspect_progress(path):
             or row["sequence"] != index
         ):
             raise ValueError("invalid journal sequence")
+        value = row.get("elapsed_s")
+        if type(value) not in (int, float) or not math.isfinite(value) or value < elapsed:
+            raise ValueError("invalid or decreasing elapsed time")
+        elapsed = value
         event = row.get("event")
         if event == "suite_started" and phase == "empty":
             phase = "running"
@@ -56,6 +64,7 @@ def inspect_progress(path):
             active = row.get("test")
             if not isinstance(active, str) or not active:
                 raise ValueError("test ID required")
+            identities.append(active)
             started += 1
         elif event == "case_finished" and phase == "running" and active is not None:
             if row.get("test") != active:
@@ -72,6 +81,10 @@ def inspect_progress(path):
         else:
             raise ValueError("invalid journal transition")
     return {
+        "elapsed_s": elapsed,
+        "started_ids_sha256": hashlib.sha256(
+            json.dumps(identities, separators=(",", ":")).encode()
+        ).hexdigest(),
         "phase": phase,
         "complete": phase == "complete" and not truncated,
         "successful": successful,
