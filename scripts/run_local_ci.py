@@ -94,7 +94,7 @@ def run(output, *, total_timeout=900, stage_timeout=300, summary_timeout=10):
     def cancelled(exc):
         report.update(passed=False, cancelled=True, signal=getattr(exc, "signum", signal.SIGINT))
 
-    def stage(name, args):
+    def stage(name, args, *, finalizer=False):
         if name == "overview" and report.get("cancelled"):
             records.append({"name": name, "started": False, "skipped": "pipeline_cancelled"})
             return
@@ -104,7 +104,9 @@ def run(output, *, total_timeout=900, stage_timeout=300, summary_timeout=10):
         stage_started = time.monotonic()
         remaining = max(0, deadline - stage_started)
         row["remaining_total_s"] = remaining
-        allowed = summary_timeout if name == "overview" else min(stage_timeout, remaining)
+        allowed = (
+            summary_timeout if name == "overview" or finalizer else min(stage_timeout, remaining)
+        )
         row["timeout_s"] = allowed
         row["started"] = False
         try:
@@ -133,6 +135,25 @@ def run(output, *, total_timeout=900, stage_timeout=300, summary_timeout=10):
         finally:
             row["duration_s"] = time.monotonic() - stage_started
 
+    def diagnose_tests(*, finalizer=False):
+        try:
+            stage(
+                "core-diagnostics",
+                [
+                    python,
+                    "-m",
+                    "embodied_agent.ci_diagnostics",
+                    "--directory",
+                    output / "test-results",
+                ],
+                finalizer=finalizer,
+            )
+        finally:
+            # Preserve nonzero-exit diagnostics too; a timeout may leave partial JSON.
+            log = output / "core-diagnostics.log"
+            if log.exists():
+                (output / "core-diagnostics.json").write_bytes(log.read_bytes())
+
     def wheel(directory):
         paths = list(directory.glob("*.whl"))
         if len(paths) != 1:
@@ -150,13 +171,7 @@ def run(output, *, total_timeout=900, stage_timeout=300, summary_timeout=10):
             [python, "-m", "ruff", "format", "--check", "src/embodied_agent", "scripts", "tests"],
         )
         stage("tests", [python, "scripts/run_core_ci.py", "--output", output / "test-results"])
-        stage(
-            "core-diagnostics",
-            [python, "-m", "embodied_agent.ci_diagnostics", "--directory", output / "test-results"],
-        )
-        (output / "core-diagnostics.json").write_bytes(
-            (output / "core-diagnostics.log").read_bytes()
-        )
+        diagnose_tests()
         stage(
             "lifecycle",
             [
@@ -266,6 +281,15 @@ def run(output, *, total_timeout=900, stage_timeout=300, summary_timeout=10):
     except Exception as exc:  # noqa: BLE001 - persist failures for local CI callers
         report["failure"] = {"type": type(exc).__name__, "message": str(exc)}
     finally:
+        tests_started = any(row["name"] == "tests" and row.get("started") for row in records)
+        diagnosed = any(row["name"] == "core-diagnostics" for row in records)
+        if tests_started and not diagnosed and not report.get("cancelled"):
+            try:
+                diagnose_tests(finalizer=True)
+            except KeyboardInterrupt as exc:
+                cancelled(exc)
+            except Exception as exc:  # noqa: BLE001 - retain the original test-stage failure
+                report["diagnostic_failure"] = {"type": type(exc).__name__, "message": str(exc)}
         try:
             stage(
                 "overview",

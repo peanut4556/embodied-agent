@@ -181,3 +181,111 @@ class LocalCITests(unittest.TestCase):
             self.assertTrue(report["cancelled"])
             self.assertFalse(report["passed"])
             self.assertEqual(exit_code(report), 130)
+
+    def failure_path(
+        self, *, test_code=1, diagnostic_code=1, test_error=None, diagnostic_error=None
+    ):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        output = Path(directory.name) / "run"
+        calls = []
+
+        def child(args, **kwargs):
+            name = Path(kwargs["stdout"].name).stem
+            calls.append((name, kwargs["timeout"]))
+            if name == "tests":
+                if test_error is not None:
+                    raise test_error
+                return subprocess.CompletedProcess(args, test_code)
+            if name == "core-diagnostics":
+                kwargs["stdout"].write('{"passed":false,"status":"failed"}\n')
+                kwargs["stdout"].flush()
+                if diagnostic_error is not None:
+                    raise diagnostic_error
+                return subprocess.CompletedProcess(args, diagnostic_code)
+            return subprocess.CompletedProcess(args, 0)
+
+        with patch("scripts.run_local_ci.run_logged", side_effect=child):
+            report = run(output, summary_timeout=2)
+        return output, report, calls
+
+    def test_failed_tests_get_bounded_diagnostics_and_preserve_report(self):
+        output, report, calls = self.failure_path()
+        self.assertEqual(
+            [name for name, _ in calls],
+            ["environment", "lint", "format", "tests", "core-diagnostics", "overview"],
+        )
+        self.assertEqual(dict(calls)["core-diagnostics"], 2)
+        self.assertEqual(report["failure"]["message"], "tests failed")
+        self.assertIn("diagnostic_failure", report)
+        self.assertFalse(report["passed"])
+        self.assertEqual(
+            json.loads((output / "core-diagnostics.json").read_text())["status"], "failed"
+        )
+
+    def test_successful_diagnosis_never_clears_test_failure(self):
+        _, report, calls = self.failure_path(diagnostic_code=0)
+        self.assertFalse(report["passed"])
+        self.assertEqual(report["failure"]["message"], "tests failed")
+        self.assertNotIn("diagnostic_failure", report)
+        self.assertNotIn("build", dict(calls))
+
+    def test_timeout_then_diagnostic_timeout_keeps_original_cause(self):
+        _, report, calls = self.failure_path(
+            test_error=subprocess.TimeoutExpired("tests", 1),
+            diagnostic_error=subprocess.TimeoutExpired("diagnostics", 2),
+        )
+        self.assertEqual(report["failure"]["type"], "TimeoutExpired")
+        self.assertEqual(report["diagnostic_failure"]["type"], "TimeoutExpired")
+        self.assertEqual(calls[-1][0], "overview")
+        self.assertFalse(report["passed"])
+
+    def test_cancelled_test_does_not_start_diagnostics(self):
+        _, report, calls = self.failure_path(test_error=KeyboardInterrupt())
+        self.assertTrue(report["cancelled"])
+        self.assertNotIn("core-diagnostics", dict(calls))
+        self.assertNotIn("overview", dict(calls))
+
+    def test_failed_normal_diagnosis_is_not_retried(self):
+        output, report, calls = self.failure_path(test_code=0)
+        self.assertEqual([name for name, _ in calls].count("core-diagnostics"), 1)
+        self.assertEqual(report["failure"]["message"], "core-diagnostics failed")
+        self.assertTrue((output / "core-diagnostics.json").is_file())
+        self.assertNotIn("build", dict(calls))
+
+    def test_cancelled_diagnosis_stops_finalization(self):
+        _, report, calls = self.failure_path(diagnostic_error=KeyboardInterrupt())
+        self.assertTrue(report["cancelled"])
+        self.assertFalse(report["passed"])
+        self.assertNotIn("overview", dict(calls))
+        self.assertEqual(report["failure"]["message"], "tests failed")
+
+    def test_real_failed_runner_diagnostic_and_overview(self):
+        from scripts.run_local_ci import run_logged
+
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = Path(directory) / "manifest"
+            manifest.write_text("test_missing_ci_failure_fixture_module\n")
+            output = Path(directory) / "run"
+
+            def child(args, **kwargs):
+                name = Path(kwargs["stdout"].name).stem
+                if name in ("environment", "lint", "format"):
+                    return subprocess.CompletedProcess(args, 0)
+                if name == "tests":
+                    args = [*args, "--manifest", str(manifest)]
+                return run_logged(args, **kwargs)
+
+            with patch("scripts.run_local_ci.run_logged", side_effect=child):
+                report = run(output)
+            self.assertFalse(report["passed"])
+            self.assertEqual(report["failure"]["message"], "tests failed")
+            diagnostic = json.loads((output / "core-diagnostics.json").read_text())
+            self.assertEqual(diagnostic["issues"], ["runner_error"])
+            self.assertFalse(diagnostic["passed"])
+            overview = json.loads((output / "overview.json").read_text())
+            row = next(
+                row for row in overview["stages"] if row["stage"] == "Core artifact consistency"
+            )
+            self.assertEqual(row["status"], "failed")
+            self.assertFalse((output / "build.log").exists())
