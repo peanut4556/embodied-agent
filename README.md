@@ -618,6 +618,8 @@ embodied-agent/
 
 最新测试报告交付：[JUnit XML](docs/core-ci.md#junit-xml-测试报告交付)，导出逐用例耗时、子测试失败、fixture 错误和独立门槛结果，便于 CI 工具导入。
 
+最新测试中断诊断：[逐用例进度日志](docs/core-ci.md#测试中断进度与不完整报告识别)，记录开始/结束和报告完成标记；总览拒绝让残留成功报告掩盖未完成运行。
+
 ## License
 
 Apache License 2.0。参见 [LICENSE](LICENSE)。

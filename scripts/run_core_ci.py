@@ -12,6 +12,8 @@ import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+from embodied_agent.ci_progress import ProgressJournal
+
 
 def test_ids(suite):
     for item in suite:
@@ -74,8 +76,9 @@ def load_suite(manifest):
 class TimedResult(unittest.TextTestResult):
     """Time each top-level test, including setup/teardown and its subtests."""
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, progress=None, **kwargs):
         super().__init__(*args, **kwargs)
+        self.progress = progress
         self.timings = []
         self.skipped_cases = 0
         self._current_test = None
@@ -84,6 +87,8 @@ class TimedResult(unittest.TextTestResult):
         super().startTest(test)
         self._started_at = time.monotonic()
         self._current_test = test
+        if self.progress is not None:
+            self.progress.record("case_started", test=test.id())
 
     def addSkip(self, test, reason):
         if test is self._current_test:
@@ -93,6 +98,8 @@ class TimedResult(unittest.TextTestResult):
     def stopTest(self, test):
         self.timings.append({"test": test.id(), "duration_s": time.monotonic() - self._started_at})
         super().stopTest(test)
+        if self.progress is not None:
+            self.progress.record("case_finished", test=test.id())
 
 
 def xml_text(value):
@@ -188,7 +195,14 @@ def _validate_max_skips(value):
 def _run_suite(suite, output, *, max_skips=0):
     planned = list(test_ids(suite)) if hasattr(suite, "ci_inventory") else None
     started = time.monotonic()
-    result = unittest.TextTestRunner(verbosity=2, resultclass=TimedResult).run(suite)
+    progress = ProgressJournal(output / "progress.jsonl")
+    progress.record("suite_started")
+
+    def result_factory(*args, **kwargs):
+        return TimedResult(*args, progress=progress, **kwargs)
+
+    result = unittest.TextTestRunner(verbosity=2, resultclass=result_factory).run(suite)
+    progress.record("suite_finished")
     policy_issues = []
     inventory_matches = None if planned is None else planned == [r["test"] for r in result.timings]
     if inventory_matches is False:
@@ -243,6 +257,7 @@ def _run_suite(suite, output, *, max_skips=0):
     for row in report["slowest_tests"]:
         lines.append(f"- {row['duration_s']:.3f} s — <code>{html.escape(row['test'])}</code>")
     (output / "summary.md").write_text("\n".join(lines) + "\n")
+    progress.record("reports_complete", successful=report["successful"])
     return report
 
 

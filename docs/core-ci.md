@@ -359,3 +359,17 @@ subTest 的失败、异常和跳过归入父用例，保留子测试标识；同
 六项新增回归覆盖正常结果和耗时、失败与跳过混合子测试、类级 fixture 错误、独立门槛失败、预期失败/意外成功，以及加载失败报告。测试内故意构造的失败套件属于验证数据，不计作外层核心套件失败。
 
 本轮完整本地 CI 13 阶段通过，338 个唯一核心测试零失败、零错误、零跳过且执行清单一致；XML 与 JSON 数量核对一致。直接构建和源码重建各完成 32 阶段安装验收，内容比较与证据复核通过。报告位于 outputs/evaluations/local-ci-junit-v1；云端运行仍待 push 后确认。
+
+## 测试中断进度与不完整报告识别
+
+核心运行器在测试执行前独占创建 `test-results/progress.jsonl`，按顺序追加 suite_started、case_started、case_finished、suite_finished 和 reports_complete。每条事件记录连续序号及单调时钟相对耗时；用例事件包含完整 ID。每次追加都关闭文件，将 Python 缓冲内容提交给操作系统，避免直到整套结束才有进度信息。该日志没有 fsync，不承诺断电持久性。
+
+case_finished 表示 unittest 的 stopTest 回调已到达，不能独立解释为断言通过。suite_finished 表示框架执行返回；只有 JSON、JUnit 和 Markdown 全部写入后才追加 reports_complete，携带最终门槛判定。类级 fixture 失败可能没有逐用例事件，应结合 tests.json/runner-error.json；加载清单失败发生在执行前，仍使用既有 runner-error 和 JUnit 错误报告。
+
+总览遇到进度日志时会复核连续序号和事件转换，返回 empty、running、reporting 或 complete 阶段，并记录 started_tests、finished_tests、active_test、truncated_tail。尚未写入完成标记时，Core tests 标为 incomplete，即使目录里已有 successful:true 的 tests.json 也不能通过。日志明确失败不能被成功 JSON 覆盖；日志声称成功而 JSON 失败时标为 invalid。runner-error 仍优先判定失败。旧报告没有进度日志时沿用原有结果标记读取方式，不据此宣称已检查日志完整性。
+
+读取上限为 4 MiB，拒绝符号链接、乱序/重复序号、非法事件转换和不匹配的结束 ID。文件末尾缺少换行时忽略该不完整行、保留最后完整事件并标记 truncated_tail，不将它判为完整。无法解析的完整行标为 invalid。进度摘要保存在 overview.json 的 Core tests 条目中，原始 JSONL 随现有归档上传，可搜索 case_started 定位最后启动的测试。
+
+新增七项测试覆盖正常计数、尾行截断、非法序号与转换、残留成功报告覆盖、真实进程 os._exit(23)、大小/符号链接/重复创建约束以及失败完成标记。真实退出测试确认当前测试 ID 已落盘、完成数为零且没有最终 tests.json。只检测观测到的进度，不保证强制终止时总能写出最终状态，也不证明日志没有被人为修改。
+
+本轮完整本地 CI 13 阶段通过，345 个唯一核心测试零失败、零错误、零跳过且执行清单一致；进度日志开始数与结束数均为 345，无活动用例和截断尾行。两条构建路径各完成 32 阶段安装验收，包内容比较与证据复核通过。报告位于 outputs/evaluations/local-ci-progress-v1；GitHub 云端仍待 push 后确认。

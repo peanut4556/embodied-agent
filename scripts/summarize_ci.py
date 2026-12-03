@@ -4,6 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
+from embodied_agent.ci_progress import inspect_progress
 from embodied_agent.recovery_json import parse_recovery_json
 
 REPORTS = (
@@ -33,6 +34,7 @@ def collect(root, job_status="unknown"):
     rows = []
     for label, relative, keys in REPORTS:
         path = root / relative
+        progress = None
         status = "missing"
         reason = "No report; stage may not have run."
         try:
@@ -51,12 +53,28 @@ def collect(root, job_status="unknown"):
                 reason = "Recorded result flag."
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
             status, reason = "invalid", "Report could not be parsed or validated."
+        if relative == "test-results/tests.json":
+            journal = root / "test-results/progress.jsonl"
+            if journal.exists() or journal.is_symlink():
+                try:
+                    progress = inspect_progress(journal)
+                    if not progress["complete"]:
+                        status, reason = "incomplete", "Execution or report writing did not finish."
+                    elif progress["successful"] is False:
+                        status, reason = "failed", "Completed journal records failure."
+                    elif status == "failed":
+                        status, reason = "invalid", "Journal and test result disagree."
+                except (OSError, ValueError, TypeError, KeyError):
+                    status, reason = "invalid", "Progress journal is invalid."
         if (
             relative == "test-results/tests.json"
             and (root / "test-results/runner-error.json").exists()
         ):
             status, reason = "failed", "Runner error report exists; overrides test result."
-        rows.append({"stage": label, "report": relative, "status": status, "reason": reason})
+        row = {"stage": label, "report": relative, "status": status, "reason": reason}
+        if progress is not None:
+            row["progress"] = progress
+        rows.append(row)
     return {
         "schema": 1,
         "job_status_before_summary": job_status,
@@ -78,7 +96,7 @@ def render(report):
         lines.append(f"| {row['stage']} | {row['status']} | `{row['report']}` |")
     lines += [
         "",
-        "Missing is not passing. Invalid reports require inspection of the job logs.",
+        "Missing or incomplete is not passing. Inspect progress.jsonl and job logs.",
         "This overview reads result flags; GitHub job status remains authoritative.",
         "Lint/build steps without JSON reports are visible in the job log.",
         "Test timing details remain in test-results/summary.md and tests.json.",
