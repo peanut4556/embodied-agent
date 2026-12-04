@@ -109,6 +109,24 @@ def xml_text(value):
     )
 
 
+def normalize_junit_outcomes(case):
+    """Use one outcome per parent case, retaining every recorded event as text."""
+    outcomes = [child for child in case if child.tag in ("error", "failure", "skipped")]
+    if len(outcomes) < 2:
+        return
+    kind = next(
+        tag for tag in ("error", "failure", "skipped") if any(node.tag == tag for node in outcomes)
+    )
+    details = []
+    for node in outcomes:
+        details.append(f"[{node.tag}] {node.get('message', '')}\n{node.text or ''}")
+        case.remove(node)
+    combined = ET.SubElement(
+        case, kind, message=f"{len(outcomes)} recorded outcomes; classified as {kind}"
+    )
+    combined.text = "\n\n".join(details)
+
+
 def write_junit(output, result=None, *, policy_issues=(), runner_error=None):
     """Export top-level cases; fixture and policy failures remain explicit."""
     root = ET.Element("testsuites")
@@ -163,10 +181,7 @@ def write_junit(output, result=None, *, policy_issues=(), runner_error=None):
         counts = {"tests": len(group), "failures": 0, "errors": 0, "skipped": 0}
         duration = sum(float(item.get("time")) for item in group)
         for item in group:
-            # A failing subtest must win over a skipped sibling in CI viewers.
-            if item.find("error") is not None or item.find("failure") is not None:
-                for skip in list(item.findall("skipped")):
-                    item.remove(skip)
+            normalize_junit_outcomes(item)
             for kind, key in (("failure", "failures"), ("error", "errors"), ("skipped", "skipped")):
                 counts[key] += item.find(kind) is not None
         group.attrib.update({key: str(value) for key, value in counts.items()})

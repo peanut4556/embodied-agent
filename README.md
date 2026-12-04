@@ -636,6 +636,8 @@ embodied-agent/
 
 最新成功门槛：[流水线完整性合同](docs/core-ci.md#本地成功流水线的完整性合同)，生成端与总览共享必需阶段顺序，漏跑或乱序不能标记成功。
 
+最新报告兼容性：[JUnit 混合结果归一化](docs/core-ci.md#junit-混合结果归一化)，每个父用例只计一个最终状态，同时保留所有子测试错误和跳过原因。
+
 ## License
 
 Apache License 2.0。参见 [LICENSE](LICENSE)。
