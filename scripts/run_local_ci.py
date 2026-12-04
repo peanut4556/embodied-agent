@@ -10,6 +10,9 @@ import sys
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from embodied_agent.ci_pipeline_contract import CONTRACT, validate_success
+
 
 class PipelineInterrupted(KeyboardInterrupt):
     def __init__(self, signum):
@@ -86,6 +89,7 @@ def run(output, *, total_timeout=900, stage_timeout=300, summary_timeout=10):
     records = []
     report = {
         "passed": False,
+        "stage_contract": CONTRACT,
         "python": sys.version,
         "stages": records,
         "budgets_s": {"total": total_timeout, "stage": stage_timeout, "summary": summary_timeout},
@@ -275,6 +279,7 @@ def run(output, *, total_timeout=900, stage_timeout=300, summary_timeout=10):
         )
         if time.monotonic() > deadline:
             raise TimeoutError("total CI budget exceeded")
+        validate_success(records)
         report["passed"] = True
     except KeyboardInterrupt as exc:
         cancelled(exc)

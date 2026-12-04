@@ -6,6 +6,7 @@ import json
 import math
 from pathlib import Path
 
+from embodied_agent.ci_pipeline_contract import CONTRACT, STAGES, validate_success
 from embodied_agent.ci_progress import inspect_progress
 from embodied_agent.recovery_json import parse_recovery_json
 
@@ -33,7 +34,7 @@ LOCAL_STAGE_REPORTS = {
     "core-diagnostics.json": "core-diagnostics",
     "wheel-comparison.json": "wheel-comparison",
 }
-LOCAL_STAGES = frozenset(LOCAL_STAGE_REPORTS.values()) | {"lint", "format", "build", "sdist-build"}
+LOCAL_STAGES = frozenset(STAGES)
 
 
 def execution_rows(stages):
@@ -159,7 +160,11 @@ def pipeline_context(root):
         stages = report.get("stages")
         if not isinstance(stages, list) or not all(isinstance(row, dict) for row in stages):
             raise ValueError("invalid stage list")
+        if report.get("stage_contract", CONTRACT) != CONTRACT:
+            raise ValueError("unsupported pipeline stage contract")
         execution = execution_rows(stages)
+        if report["passed"]:
+            validate_success(stages)
         details = []
         for key in ("failure", "diagnostic_failure"):
             error = report.get(key)

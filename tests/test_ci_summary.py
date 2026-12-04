@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from embodied_agent.ci_pipeline_contract import STAGES
 from scripts.summarize_ci import REPORTS, collect, render
 
 
@@ -232,7 +233,12 @@ class SummaryTests(unittest.TestCase):
 
     def test_missing_report_after_successful_execution_is_explicit(self):
         (self.root / "pipeline-before-summary.json").write_text(
-            json.dumps({"passed": True, "stages": [{"name": "tests", "exit_code": 0}]})
+            json.dumps(
+                {
+                    "passed": True,
+                    "stages": [{"name": name, "started": True, "exit_code": 0} for name in STAGES],
+                }
+            )
         )
         row = collect(self.root)["stages"][1]
         self.assertEqual(row["execution"], "passed")
@@ -340,3 +346,41 @@ class SummaryTests(unittest.TestCase):
             ]
         )
         self.assertEqual([r["state"] for r in rows], ["not_started", "passed"])
+
+    def test_success_contract_requires_all_stages_in_order(self):
+        from embodied_agent.ci_pipeline_contract import validate_success
+
+        valid = [{"name": name, "started": True, "exit_code": 0} for name in STAGES]
+        validate_success(valid)
+        for rows in (valid[:-1], valid[1:], list(reversed(valid)), valid + [valid[0]]):
+            with self.assertRaises(ValueError):
+                validate_success(rows)
+
+    def test_success_contract_rejects_unstarted_and_nonzero(self):
+        from embodied_agent.ci_pipeline_contract import validate_success
+
+        for update in (
+            {"started": False},
+            {"exit_code": True},
+            {"exit_code": 1},
+            {"skipped": "reason"},
+            {"timed_out": True},
+        ):
+            rows = [{"name": name, "started": True, "exit_code": 0} for name in STAGES]
+            rows[0].update(update)
+            with self.assertRaises(ValueError):
+                validate_success(rows)
+
+    def test_snapshot_incomplete_success_is_invalid_but_failure_is_allowed(self):
+        path = self.root / "pipeline-before-summary.json"
+        rows = [{"name": "environment", "started": True, "exit_code": 0}]
+        path.write_text(json.dumps({"passed": True, "stages": rows}))
+        self.assertEqual(collect(self.root)["pipeline"]["status"], "invalid")
+        path.write_text(json.dumps({"passed": False, "stages": rows}))
+        self.assertEqual(collect(self.root)["pipeline"]["status"], "failed")
+
+    def test_unknown_stage_contract_rejected(self):
+        (self.root / "pipeline-before-summary.json").write_text(
+            json.dumps({"passed": False, "stage_contract": "future-v2", "stages": []})
+        )
+        self.assertEqual(collect(self.root)["pipeline"]["status"], "invalid")
