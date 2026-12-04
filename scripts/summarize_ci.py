@@ -84,6 +84,51 @@ def failure_details(relative, report):
     return details
 
 
+def pipeline_context(root):
+    path = root / "pipeline-before-summary.json"
+    if not path.exists() and not path.is_symlink():
+        return None
+    try:
+        report = read_report(path)
+        if not isinstance(report, dict) or type(report.get("passed")) is not bool:
+            raise ValueError("invalid pipeline snapshot")
+        stages = report.get("stages")
+        if not isinstance(stages, list) or not all(isinstance(row, dict) for row in stages):
+            raise ValueError("invalid stage list")
+        details = []
+        for key in ("failure", "diagnostic_failure"):
+            error = report.get(key)
+            if error is not None:
+                if not isinstance(error, dict) or not all(
+                    isinstance(error.get(k), str) for k in ("type", "message")
+                ):
+                    raise ValueError("invalid failure record")
+                details.append(
+                    {"kind": key, "text": (error["type"] + ": " + error["message"])[:500]}
+                )
+        failed = next(
+            (
+                row
+                for row in stages
+                if row.get("timed_out") is True
+                or row.get("budget_exhausted") is True
+                or row.get("interrupted") is True
+                or (type(row.get("exit_code")) is int and row["exit_code"] != 0)
+            ),
+            None,
+        )
+        stage = failed.get("name") if failed else None
+        if stage is not None and not isinstance(stage, str):
+            raise ValueError("invalid stage name")
+        return {
+            "status": "passed" if report["passed"] else "failed",
+            "stage": stage[:100] if stage else None,
+            "details": details,
+        }
+    except (OSError, ValueError, TypeError):
+        return {"status": "invalid", "stage": None, "details": []}
+
+
 def collect(root, job_status="unknown"):
     if job_status not in ("success", "failure", "cancelled", "unknown"):
         raise ValueError("invalid job status")
@@ -146,6 +191,7 @@ def collect(root, job_status="unknown"):
         rows.append(row)
     return {
         "schema": 1,
+        "pipeline": pipeline_context(root),
         "job_status_before_summary": job_status,
         "all_reports_passed": all(r["status"] == "passed" for r in rows),
         "stages": rows,
@@ -163,6 +209,24 @@ def render(report):
     ]
     for row in report["stages"]:
         lines.append(f"| {row['stage']} | {row['status']} | `{row['report']}` |")
+    pipeline = report.get("pipeline")
+    if pipeline is not None:
+        lines.extend(
+            [
+                "",
+                "### Local pipeline before summary",
+                "",
+                "Snapshot status: " + pipeline["status"] + ".",
+                "First recorded failing stage: <code>"
+                + html.escape(pipeline["stage"] or "unknown")
+                + "</code>.",
+            ]
+        )
+        for item in pipeline["details"]:
+            lines.append("<pre>" + html.escape(item["kind"] + ": " + item["text"]) + "</pre>")
+        lines.append(
+            "Evidence: pipeline-before-summary.json; final outcome: local-ci.json. The snapshot excludes summary execution."
+        )
     problems = [r for r in report["stages"] if r["status"] in ("failed", "invalid", "incomplete")]
     if problems:
         lines.extend(

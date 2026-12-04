@@ -291,6 +291,9 @@ def run(output, *, total_timeout=900, stage_timeout=300, summary_timeout=10):
             except Exception as exc:  # noqa: BLE001 - retain the original test-stage failure
                 report["diagnostic_failure"] = {"type": type(exc).__name__, "message": str(exc)}
         try:
+            (output / "pipeline-before-summary.json").write_text(
+                json.dumps(report, indent=2) + "\n"
+            )
             stage(
                 "overview",
                 [

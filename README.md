@@ -628,6 +628,8 @@ embodied-agent/
 
 最新排查体验：[失败摘要与 Markdown 总览](docs/core-ci.md#失败摘要与独立-markdown-总览)，汇集失败用例、工具版本和运行器异常，提供证据路径，并归档独立 overview.md。
 
+最新本地排查：[流水线首错快照](docs/core-ci.md#本地流水线首错与汇总前快照)，总览直接显示 lint、格式检查和构建等阶段失败，区分汇总前快照与最终结果。
+
 ## License
 
 Apache License 2.0。参见 [LICENSE](LICENSE)。

@@ -158,3 +158,56 @@ class SummaryTests(unittest.TestCase):
             main()
         self.assertEqual((self.root / "overview.md").read_text(), stream.getvalue())
         self.assertTrue((self.root / "overview.json").exists())
+
+    def test_pipeline_failure_visible_when_json_reports_pass(self):
+        self.populate()
+        (self.root / "pipeline-before-summary.json").write_text(
+            json.dumps(
+                {
+                    "passed": False,
+                    "stages": [{"name": "lint", "exit_code": 1}],
+                    "failure": {"type": "RuntimeError", "message": "lint failed"},
+                }
+            )
+        )
+        report = collect(self.root, "failure")
+        self.assertTrue(report["all_reports_passed"])
+        self.assertEqual(report["pipeline"]["stage"], "lint")
+        self.assertIn("lint failed", render(report))
+
+    def test_pipeline_timeout_and_diagnostic_error_are_separate(self):
+        (self.root / "pipeline-before-summary.json").write_text(
+            json.dumps(
+                {
+                    "passed": False,
+                    "stages": [{"name": "tests", "timed_out": True}],
+                    "failure": {"type": "TimeoutExpired", "message": "test timeout"},
+                    "diagnostic_failure": {"type": "RuntimeError", "message": "diagnostic failed"},
+                }
+            )
+        )
+        report = collect(self.root)
+        self.assertEqual(report["pipeline"]["stage"], "tests")
+        self.assertEqual(len(report["pipeline"]["details"]), 2)
+
+    def test_pipeline_invalid_snapshot_does_not_break_overview(self):
+        path = self.root / "pipeline-before-summary.json"
+        for raw in ("broken", "{}", '{"passed":true,"stages":[null]}'):
+            path.write_text(raw)
+            self.assertEqual(collect(self.root)["pipeline"]["status"], "invalid")
+            self.assertIn("Snapshot status: invalid", render(collect(self.root)))
+
+    def test_pipeline_detail_escaped_and_bounded(self):
+        (self.root / "pipeline-before-summary.json").write_text(
+            json.dumps(
+                {
+                    "passed": False,
+                    "stages": [],
+                    "failure": {"type": "Error", "message": "<script>" + "x" * 1000},
+                }
+            )
+        )
+        report = collect(self.root)
+        self.assertEqual(len(report["pipeline"]["details"][0]["text"]), 500)
+        self.assertNotIn("<script>", render(report))
+        self.assertIn("&lt;script&gt;", render(report))
