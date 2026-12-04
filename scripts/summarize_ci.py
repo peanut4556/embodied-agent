@@ -3,6 +3,7 @@
 import argparse
 import html
 import json
+import math
 from pathlib import Path
 
 from embodied_agent.ci_progress import inspect_progress
@@ -46,6 +47,29 @@ def execution_rows(stages):
         code = stage.get("exit_code")
         if code is not None and type(code) is not int:
             raise ValueError("invalid stage exit code")
+        for key in ("started", "interrupted", "timed_out", "budget_exhausted"):
+            if key in stage and type(stage[key]) is not bool:
+                raise ValueError(f"{name}: {key} must be boolean")
+        terminal = [
+            key
+            for key in ("interrupted", "timed_out", "budget_exhausted")
+            if stage.get(key) is True
+        ]
+        if len(terminal) > 1 or (terminal and code is not None):
+            raise ValueError(f"{name}: conflicting terminal results")
+        if stage.get("started") is False and (
+            code is not None or stage.get("timed_out") or stage.get("interrupted")
+        ):
+            raise ValueError(f"{name}: unstarted stage has execution result")
+        if stage.get("budget_exhausted") is True and stage.get("started") is True:
+            raise ValueError(f"{name}: exhausted launch budget but stage started")
+        for key in ("duration_s", "timeout_s", "remaining_total_s"):
+            if key in stage:
+                value = stage[key]
+                if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+                    raise ValueError(f"{name}: invalid {key}")
+        if stage.get("started") is True and stage.get("timeout_s") == 0:
+            raise ValueError(f"{name}: started with zero timeout")
         state = "unknown"
         if stage.get("started") is False:
             state = "not_started"
@@ -147,6 +171,15 @@ def pipeline_context(root):
                 details.append(
                     {"kind": key, "text": (error["type"] + ": " + error["message"])[:500]}
                 )
+        if "cancelled" in report and type(report["cancelled"]) is not bool:
+            raise ValueError("cancelled must be boolean")
+        if report["passed"] and (
+            report.get("cancelled")
+            or details
+            or not execution
+            or any(row["state"] != "passed" for row in execution)
+        ):
+            raise ValueError("pipeline success conflicts with execution or failure records")
         failed = next(
             (
                 row
@@ -162,13 +195,21 @@ def pipeline_context(root):
         if stage is not None and not isinstance(stage, str):
             raise ValueError("invalid stage name")
         return {
-            "status": "passed" if report["passed"] else "failed",
+            "status": "cancelled"
+            if report.get("cancelled")
+            else "passed"
+            if report["passed"]
+            else "failed",
             "stage": stage[:100] if stage else None,
             "execution": execution,
             "details": details,
         }
-    except (OSError, ValueError, TypeError):
-        return {"status": "invalid", "stage": None, "details": []}
+    except (OSError, ValueError, TypeError) as exc:
+        return {
+            "status": "invalid",
+            "stage": None,
+            "details": [{"kind": "validation_error", "text": str(exc)[:500]}],
+        }
 
 
 def collect(root, job_status="unknown"):

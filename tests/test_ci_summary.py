@@ -268,3 +268,75 @@ class SummaryTests(unittest.TestCase):
         result = collect(self.root)
         self.assertIsNone(result["pipeline"])
         self.assertTrue(all("execution" not in row for row in result["stages"]))
+
+    def test_conflicting_stage_outcomes_rejected(self):
+        from scripts.summarize_ci import execution_rows
+
+        for fields in (
+            {"started": False, "exit_code": 0},
+            {"started": False, "timed_out": True},
+            {"started": True, "budget_exhausted": True},
+            {"timed_out": True, "exit_code": 1},
+            {"timed_out": True, "interrupted": True},
+        ):
+            with self.subTest(fields=fields), self.assertRaises(ValueError):
+                execution_rows([dict(name="tests", **fields)])
+
+    def test_stage_flags_and_times_are_typed(self):
+        from scripts.summarize_ci import execution_rows
+
+        for fields in (
+            {"started": 1},
+            {"timed_out": "false"},
+            {"duration_s": -1},
+            {"duration_s": True},
+            {"timeout_s": float("inf")},
+            {"remaining_total_s": "1"},
+            {"started": True, "timeout_s": 0},
+        ):
+            with self.subTest(fields=fields), self.assertRaises(ValueError):
+                execution_rows([dict(name="tests", **fields)])
+
+    def test_success_snapshot_cannot_hide_failure(self):
+        path = self.root / "pipeline-before-summary.json"
+        for fields in (
+            {"stages": []},
+            {"stages": [{"name": "tests", "exit_code": 1}]},
+            {"stages": [{"name": "tests", "exit_code": 0}], "cancelled": True},
+            {
+                "stages": [{"name": "tests", "exit_code": 0}],
+                "failure": {"type": "Error", "message": "failed"},
+            },
+        ):
+            path.write_text(json.dumps(dict(passed=True, **fields)))
+            self.assertEqual(collect(self.root)["pipeline"]["status"], "invalid")
+            self.assertIn("validation_error", render(collect(self.root)))
+
+    def test_cancelled_snapshot_is_distinct(self):
+        (self.root / "pipeline-before-summary.json").write_text(
+            json.dumps(
+                {
+                    "passed": False,
+                    "cancelled": True,
+                    "stages": [{"name": "tests", "started": True, "interrupted": True}],
+                }
+            )
+        )
+        self.assertEqual(collect(self.root)["pipeline"]["status"], "cancelled")
+
+    def test_valid_prelaunch_exhaustion_and_finalizer_budget(self):
+        from scripts.summarize_ci import execution_rows
+
+        rows = execution_rows(
+            [
+                {"name": "tests", "started": False, "budget_exhausted": True, "timeout_s": 0},
+                {
+                    "name": "core-diagnostics",
+                    "started": True,
+                    "exit_code": 0,
+                    "remaining_total_s": 0,
+                    "timeout_s": 2,
+                },
+            ]
+        )
+        self.assertEqual([r["state"] for r in rows], ["not_started", "passed"])
