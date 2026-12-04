@@ -507,3 +507,15 @@ JSON 报告保留原有事件列表及统计，门槛判定、退出码和测试
 新增五项回归覆盖失败/异常/跳过混合、多个断言失败、多个跳过原因、测试主体失败叠加 teardown 异常，以及归一化幂等性和 XML 字符安全。它改善常见 JUnit 消费者的兼容性，未宣称在所有第三方 CI 看板中完成导入测试。
 
 本轮完整本地 CI 14 阶段通过，398 个唯一核心测试通过且零跳过；JUnit 与 JSON 均记录 398 个用例，结果节点满足单一状态约束。两条构建路径各完成 32 阶段安装验收，内容比较及证据复核通过。结果位于 outputs/evaluations/local-ci-junit-outcomes-v1，云端仍待 push 后确认。
+
+## JUnit 与 JSON 诊断交叉校验
+
+诊断命令现在将 junit.xml 纳入完成报告检查，新增 junit_checked 和 junit_counts。日志已完成、JSON 校验通过之后，XML 缺失返回 incomplete/junit_missing；结构错误、计数或结论矛盾返回 invalid。既有 CI 诊断阶段自动执行此检查，不增加阶段数量。runner-error 优先返回失败的路径保持不变，不宣称该路径也完成了 XML 校验。
+
+校验器针对本项目当前导出的格式：根为 testsuites，套件仅允许不重复的 core 和 ci-policy；同一套件内 classname/name 组合唯一，每个 testcase 最多一个 failure/error/skipped 节点。根据实际节点重新统计 suite 与根的 tests/failures/errors/skipped，要求计数完全一致。XML 是否包含失败/错误必须与 JSON successful 一致；成功报告 core 用例数须等于 tests_run，失败报告允许额外 fixture 错误条目，但不能少于已执行用例数。
+
+读取限 4 MiB，拒绝符号链接和非普通文件，要求 UTF-8 并在解析前拒绝 DTD/实体声明。该入口验证本项目 JUnit 方言，不是通用 JUnit 转换器。它不逐字比较 traceback、时间字段或 XML 用例 ID 与 JSON 的完整对应关系，也不证明文件真实性。缺少 XML 的旧归档会标记不完整，应取得原始完整产物，不自动补造 XML。
+
+新增五项回归覆盖缺文件、计数与结论冲突、损坏 XML/实体声明、重复结果节点、符号链接及大小限制。既有真实 fixture 失败、允许的子测试跳过和 expectedFailure 测试同时经过新校验。
+
+本轮完整本地 CI 14 阶段通过，403 个唯一核心测试通过且零跳过；诊断报告 junit_checked 为 true，XML 计数为 403 并与 JSON 结论一致。两条构建路径各完成 32 阶段安装验收，内容比较和证据复核通过。结果位于 outputs/evaluations/local-ci-junit-validation-v1，云端仍待 push 后确认。

@@ -638,6 +638,8 @@ embodied-agent/
 
 最新报告兼容性：[JUnit 混合结果归一化](docs/core-ci.md#junit-混合结果归一化)，每个父用例只计一个最终状态，同时保留所有子测试错误和跳过原因。
 
+最新报告交叉检查：[JUnit 与 JSON 校验](docs/core-ci.md#junit-与-json-诊断交叉校验)，诊断自动检查 XML 完整性、结构、计数和成功结论，拒绝缺失或矛盾的报告。
+
 ## License
 
 Apache License 2.0。参见 [LICENSE](LICENSE)。

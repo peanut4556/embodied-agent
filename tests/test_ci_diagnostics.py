@@ -44,6 +44,11 @@ class DiagnosticsTests(unittest.TestCase):
                 }
             )
         )
+        failure = "" if successful else "<failure>failed</failure>"
+        counts = f'tests="1" failures="{int(not successful)}" errors="0" skipped="0"'
+        (self.root / "junit.xml").write_text(
+            f'<testsuites {counts}><testsuite name="core" {counts}><testcase classname="m.C" name="test_a">{failure}</testcase></testsuite></testsuites>'
+        )
         inventory = {
             "schema": 1,
             "modules": [{"module": "m", "test_count": 1, "test_ids": ["m.C.test_a"]}],
@@ -270,3 +275,49 @@ class DiagnosticsTests(unittest.TestCase):
         ):
             path.write_text(json.dumps(dict(original, **update)))
             self.assertEqual(diagnose(self.root)["status"], "invalid")
+
+    def test_junit_missing_is_incomplete(self):
+        self.complete()
+        (self.root / "junit.xml").unlink()
+        self.assertEqual(diagnose(self.root)["status"], "incomplete")
+        self.assertEqual(diagnose(self.root)["issues"], ["junit_missing"])
+
+    def test_junit_counts_and_verdict_checked(self):
+        self.complete()
+        path = self.root / "junit.xml"
+        original = path.read_text()
+        for text in (
+            original.replace('tests="1"', 'tests="2"', 1),
+            original.replace('failures="0"', 'failures="1"').replace(
+                "</testcase>", "<failure>wrong</failure></testcase>"
+            ),
+        ):
+            path.write_text(text)
+            self.assertEqual(diagnose(self.root)["status"], "invalid")
+
+    def test_junit_bad_xml_and_entities_rejected(self):
+        self.complete()
+        path = self.root / "junit.xml"
+        for text in (
+            "<broken>",
+            '<!DOCTYPE testsuites [<!ENTITY x "value">]><testsuites/>',
+            "<other/>",
+        ):
+            path.write_text(text)
+            self.assertEqual(diagnose(self.root)["status"], "invalid")
+
+    def test_junit_duplicate_outcomes_rejected(self):
+        self.complete(False)
+        path = self.root / "junit.xml"
+        path.write_text(path.read_text().replace("</testcase>", "<error>extra</error></testcase>"))
+        self.assertEqual(diagnose(self.root)["status"], "invalid")
+
+    def test_junit_symlink_and_size_rejected(self):
+        self.complete()
+        path = self.root / "junit.xml"
+        path.unlink()
+        path.symlink_to(self.root / "tests.json")
+        self.assertEqual(diagnose(self.root)["status"], "invalid")
+        path.unlink()
+        path.write_bytes(b"x" * (4 * 1024 * 1024 + 1))
+        self.assertEqual(diagnose(self.root)["status"], "invalid")

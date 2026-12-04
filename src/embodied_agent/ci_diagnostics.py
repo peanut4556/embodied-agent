@@ -4,6 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
+from embodied_agent.ci_junit_validation import validate_junit
 from embodied_agent.ci_progress import inspect_progress
 from embodied_agent.ci_report_validation import digest, validate_inventory, validate_report
 from embodied_agent.recovery_json import parse_recovery_json
@@ -33,6 +34,7 @@ def diagnose(directory):
         "progress": None,
         "inventory_checked": False,
         "report_checked": False,
+        "junit_checked": False,
         "next_step": "Inspect the test stage log.",
     }
 
@@ -94,6 +96,11 @@ def diagnose(directory):
                 if report["successful"]:
                     raise ValueError("successful result disagrees with inventory")
                 result["issues"].append("execution_inventory_mismatch")
+        junit = root / "junit.xml"
+        if not junit.exists() and not junit.is_symlink():
+            return conclude("incomplete", "junit_missing", "Recover the complete artifact archive.")
+        result["junit_counts"] = validate_junit(junit, report)
+        result["junit_checked"] = True
         if not report["successful"]:
             return conclude(
                 "failed",
