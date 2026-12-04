@@ -211,3 +211,60 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(len(report["pipeline"]["details"][0]["text"]), 500)
         self.assertNotIn("<script>", render(report))
         self.assertIn("&lt;script&gt;", render(report))
+
+    def test_execution_table_includes_non_json_stages(self):
+        (self.root / "pipeline-before-summary.json").write_text(
+            json.dumps(
+                {
+                    "passed": False,
+                    "stages": [
+                        {"name": "environment", "exit_code": 0},
+                        {"name": "lint", "exit_code": 1},
+                    ],
+                }
+            )
+        )
+        report = collect(self.root)
+        self.assertIn("| lint | failed | `lint.log` |", render(report))
+        core = next(row for row in report["stages"] if row["stage"] == "Core tests")
+        self.assertEqual(core["execution"], "not_recorded")
+        self.assertEqual(core["status"], "missing")
+
+    def test_missing_report_after_successful_execution_is_explicit(self):
+        (self.root / "pipeline-before-summary.json").write_text(
+            json.dumps({"passed": True, "stages": [{"name": "tests", "exit_code": 0}]})
+        )
+        row = collect(self.root)["stages"][1]
+        self.assertEqual(row["execution"], "passed")
+        self.assertEqual(row["status"], "missing")
+        self.assertFalse(collect(self.root)["all_reports_passed"])
+
+    def test_execution_state_and_log_path_are_derived(self):
+        from scripts.summarize_ci import execution_rows
+
+        rows = execution_rows(
+            [
+                {"name": "tests", "timed_out": True, "log": "../../secret"},
+                {"name": "core-diagnostics", "started": False, "budget_exhausted": True},
+            ]
+        )
+        self.assertEqual(rows[0]["state"], "timed_out")
+        self.assertEqual(rows[0]["log"], "tests.log")
+        self.assertEqual(rows[1]["state"], "not_started")
+
+    def test_duplicate_unknown_and_invalid_exit_rejected(self):
+        from scripts.summarize_ci import execution_rows
+
+        for rows in (
+            [{"name": "tests"}] * 2,
+            [{"name": "../secret"}],
+            [{"name": "lint", "exit_code": True}],
+        ):
+            with self.assertRaises(ValueError):
+                execution_rows(rows)
+
+    def test_no_snapshot_keeps_execution_unknown(self):
+        self.populate()
+        result = collect(self.root)
+        self.assertIsNone(result["pipeline"])
+        self.assertTrue(all("execution" not in row for row in result["stages"]))

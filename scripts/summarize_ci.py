@@ -21,6 +21,46 @@ REPORTS = (
 )
 
 
+LOCAL_STAGE_REPORTS = {
+    "environment.json": "environment",
+    "test-results/tests.json": "tests",
+    "lifecycle/report.json": "lifecycle",
+    "verification.json": "evidence",
+    "wheel-check/wheel-verification.json": "wheel-check",
+    "wheel-evidence.json": "wheel-evidence",
+    "sdist-check/sdist-verification.json": "sdist-check",
+    "core-diagnostics.json": "core-diagnostics",
+    "wheel-comparison.json": "wheel-comparison",
+}
+LOCAL_STAGES = frozenset(LOCAL_STAGE_REPORTS.values()) | {"lint", "format", "build", "sdist-build"}
+
+
+def execution_rows(stages):
+    rows = []
+    seen = set()
+    for stage in stages:
+        name = stage.get("name")
+        if not isinstance(name, str) or name not in LOCAL_STAGES or name in seen:
+            raise ValueError("unknown or duplicate pipeline stage")
+        seen.add(name)
+        code = stage.get("exit_code")
+        if code is not None and type(code) is not int:
+            raise ValueError("invalid stage exit code")
+        state = "unknown"
+        if stage.get("started") is False:
+            state = "not_started"
+        elif stage.get("interrupted") is True:
+            state = "interrupted"
+        elif stage.get("timed_out") is True:
+            state = "timed_out"
+        elif stage.get("budget_exhausted") is True:
+            state = "budget_exhausted"
+        elif code is not None:
+            state = "passed" if code == 0 else "failed"
+        rows.append({"stage": name, "state": state, "log": name + ".log", "exit_code": code})
+    return rows
+
+
 def read_report(path):
     if path.is_symlink() or not path.is_file():
         raise ValueError("regular report required")
@@ -95,6 +135,7 @@ def pipeline_context(root):
         stages = report.get("stages")
         if not isinstance(stages, list) or not all(isinstance(row, dict) for row in stages):
             raise ValueError("invalid stage list")
+        execution = execution_rows(stages)
         details = []
         for key in ("failure", "diagnostic_failure"):
             error = report.get(key)
@@ -123,6 +164,7 @@ def pipeline_context(root):
         return {
             "status": "passed" if report["passed"] else "failed",
             "stage": stage[:100] if stage else None,
+            "execution": execution,
             "details": details,
         }
     except (OSError, ValueError, TypeError):
@@ -189,9 +231,18 @@ def collect(root, job_status="unknown"):
         if progress is not None:
             row["progress"] = progress
         rows.append(row)
+    pipeline = pipeline_context(root)
+    if pipeline and pipeline["status"] != "invalid":
+        execution = {item["stage"]: item for item in pipeline["execution"]}
+        for row in rows:
+            stage = LOCAL_STAGE_REPORTS[row["report"]]
+            recorded = execution.get(stage)
+            row["execution"] = recorded["state"] if recorded else "not_recorded"
+            if row["status"] == "missing":
+                row["reason"] = "No report; local stage was " + row["execution"] + "."
     return {
         "schema": 1,
-        "pipeline": pipeline_context(root),
+        "pipeline": pipeline,
         "job_status_before_summary": job_status,
         "all_reports_passed": all(r["status"] == "passed" for r in rows),
         "stages": rows,
@@ -222,6 +273,13 @@ def render(report):
                 + "</code>.",
             ]
         )
+        if pipeline.get("execution"):
+            lines.extend(["", "| Local stage | Execution | Log |", "| --- | --- | --- |"])
+            for entry in pipeline["execution"]:
+                lines.append(f"| {entry['stage']} | {entry['state']} | `{entry['log']}` |")
+            lines.append(
+                "Log names are expected locations, not proof the file exists. Missing stage records do not prove a stage was skipped."
+            )
         for item in pipeline["details"]:
             lines.append("<pre>" + html.escape(item["kind"] + ": " + item["text"]) + "</pre>")
         lines.append(
