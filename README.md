@@ -640,6 +640,8 @@ embodied-agent/
 
 最新报告交叉检查：[JUnit 与 JSON 校验](docs/core-ci.md#junit-与-json-诊断交叉校验)，诊断自动检查 XML 完整性、结构、计数和成功结论，拒绝缺失或矛盾的报告。
 
+最新逐用例核对：[JUnit 身份与结果](docs/core-ci.md#junit-用例身份与逐用例结果核对)，记录子测试父用例关系，识别同数量但身份、结果类型或策略名称被替换的报告。
+
 ## License
 
 Apache License 2.0。参见 [LICENSE](LICENSE)。

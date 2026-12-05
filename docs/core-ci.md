@@ -519,3 +519,15 @@ JSON 报告保留原有事件列表及统计，门槛判定、退出码和测试
 新增五项回归覆盖缺文件、计数与结论冲突、损坏 XML/实体声明、重复结果节点、符号链接及大小限制。既有真实 fixture 失败、允许的子测试跳过和 expectedFailure 测试同时经过新校验。
 
 本轮完整本地 CI 14 阶段通过，403 个唯一核心测试通过且零跳过；诊断报告 junit_checked 为 true，XML 计数为 403 并与 JSON 结论一致。两条构建路径各完成 32 阶段安装验收，内容比较和证据复核通过。结果位于 outputs/evaluations/local-ci-junit-validation-v1，云端仍待 push 后确认。
+
+## JUnit 用例身份与逐用例结果核对
+
+在结构、计数和整体结论校验之外，诊断现在从 JSON 重建预期的 core 用例顺序和最终状态，与 XML 的 classname/name 及结果节点逐项比较。数量相同但用例被替换、失败被改为异常等情况将返回 invalid。ci-policy 套件也要求 classname 为 ci.policy、结果为 failure，问题名称及顺序与 JSON policy.issues 一致。
+
+核心运行器在 failures、errors、skipped、expected_failures 的事件中新增 parent_test，明确子测试归属，保留原 test 字段和 traceback/reason。重建先按 test_timings 插入执行用例，再补 fixture 事件，并按 error > failure > skipped 合并同一父用例状态。XML 标识采用与导出端相同的分割和非法字符替换规则，不从带参数的子测试名称猜测父用例。
+
+旧报告没有 parent_test 时回退到 test 字段；普通用例报告仍可核对，但缺少父用例关系的旧子测试报告可能返回 invalid，不声称兼容所有历史版本。策略条目也只核对当前格式。检查仍不逐字复核 traceback 和耗时，不证明文件真实性；若 JSON 与 XML 同时被一致修改，此机制不能代替签名。
+
+新增四项回归覆盖同数量用例替换、整体失败不变但单用例结果类型被替换、真实混合子测试归并及父用例记录、策略问题名称篡改。现有失败清单不完整测试同步保留合法的策略 XML 条目。
+
+本轮完整本地 CI 14 阶段通过，407 个唯一核心测试通过且零跳过；JUnit 身份、结果和策略问题校验通过。两条构建路径各完成 32 阶段安装验收，内容比较及证据复核通过。结果位于 outputs/evaluations/local-ci-junit-identities-v1，云端仍待 push 后确认。

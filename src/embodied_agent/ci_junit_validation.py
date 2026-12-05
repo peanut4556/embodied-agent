@@ -4,6 +4,43 @@ import re
 import xml.etree.ElementTree as ET
 
 
+def xml_identity(identity):
+    if not isinstance(identity, str) or not identity:
+        raise ValueError("nonempty outcome identity required")
+    classname, _, name = identity.rpartition(".")
+
+    def clean(value):
+        return re.sub(
+            r"[^\x09\x0a\x0d\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]", "\ufffd", value
+        )
+
+    return clean(classname), clean(name or identity)
+
+
+def expected_cases(report):
+    cases = {}
+    priority = {None: 0, "skipped": 1, "failure": 2, "error": 3}
+
+    def add(identity, kind):
+        key = xml_identity(identity)
+        if key not in cases or priority[kind] > priority[cases[key]]:
+            cases[key] = kind
+
+    for row in report["test_timings"]:
+        add(row["test"], None)
+    for field, kind in (
+        ("failures", "failure"),
+        ("errors", "error"),
+        ("skipped", "skipped"),
+        ("expected_failures", "skipped"),
+    ):
+        for row in report[field]:
+            add(row.get("parent_test", row["test"]), kind)
+    for identity in report["unexpected_successes"]:
+        add(identity, "failure")
+    return cases
+
+
 def validate_junit(path, report):
     if path.is_symlink() or not path.is_file():
         raise ValueError("regular JUnit file required")
@@ -25,6 +62,9 @@ def validate_junit(path, report):
     totals = dict.fromkeys(keys, 0)
     core_count = None
     names = set()
+    expected = expected_cases(report)
+    actual = {}
+    policy_cases = []
 
     def check_counts(node, counts):
         for key in keys:
@@ -51,6 +91,13 @@ def validate_junit(path, report):
                 node.tag not in ("failure", "error", "skipped") for node in outcomes
             ):
                 raise ValueError("invalid JUnit outcome nodes")
+            outcome = outcomes[0].tag if outcomes else None
+            if name == "core":
+                actual[identity] = outcome
+            else:
+                if identity[0] != "ci.policy" or outcome != "failure":
+                    raise ValueError("invalid JUnit policy case")
+                policy_cases.append(identity[1])
             counts["tests"] += 1
             if outcomes:
                 counts[
@@ -64,6 +111,10 @@ def validate_junit(path, report):
         for key in keys:
             totals[key] += counts[key]
     check_counts(root, totals)
+    if list(actual.items()) != list(expected.items()):
+        raise ValueError("JUnit identities or outcomes disagree with JSON")
+    if policy_cases != report["policy"]["issues"]:
+        raise ValueError("JUnit policy identities disagree with JSON")
     if core_count is None or core_count < report["tests_run"]:
         raise ValueError("JUnit lacks executed core cases")
     if report["successful"] and core_count != report["tests_run"]:

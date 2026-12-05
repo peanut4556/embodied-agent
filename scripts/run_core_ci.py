@@ -236,11 +236,21 @@ def _run_suite(suite, output, *, max_skips=0):
         "non_skipped_test_cases": non_skipped,
         "tests_run": result.testsRun,
         "duration_s": time.monotonic() - started,
-        "failures": [{"test": t.id(), "traceback": trace} for t, trace in result.failures],
-        "errors": [{"test": t.id(), "traceback": trace} for t, trace in result.errors],
-        "skipped": [{"test": t.id(), "reason": reason} for t, reason in result.skipped],
+        "failures": [
+            {"test": t.id(), "parent_test": getattr(t, "test_case", t).id(), "traceback": trace}
+            for t, trace in result.failures
+        ],
+        "errors": [
+            {"test": t.id(), "parent_test": getattr(t, "test_case", t).id(), "traceback": trace}
+            for t, trace in result.errors
+        ],
+        "skipped": [
+            {"test": t.id(), "parent_test": getattr(t, "test_case", t).id(), "reason": reason}
+            for t, reason in result.skipped
+        ],
         "expected_failures": [
-            {"test": t.id(), "traceback": trace} for t, trace in result.expectedFailures
+            {"test": t.id(), "parent_test": getattr(t, "test_case", t).id(), "traceback": trace}
+            for t, trace in result.expectedFailures
         ],
         "unexpected_successes": [t.id() for t in result.unexpectedSuccesses],
         "test_timings": result.timings,

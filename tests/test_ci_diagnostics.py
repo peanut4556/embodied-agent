@@ -145,6 +145,21 @@ class DiagnosticsTests(unittest.TestCase):
         report = json.loads(path.read_text())
         report["execution_inventory_matches"] = False
         report["policy"]["issues"] = ["execution_inventory_mismatch"]
+        import xml.etree.ElementTree as ET
+
+        xml_path = self.root / "junit.xml"
+        tree = ET.parse(xml_path)
+        root = tree.getroot()
+        root.set("tests", "2")
+        root.set("failures", "2")
+        suite = ET.SubElement(
+            root, "testsuite", name="ci-policy", tests="1", failures="1", errors="0", skipped="0"
+        )
+        case = ET.SubElement(
+            suite, "testcase", classname="ci.policy", name="execution_inventory_mismatch"
+        )
+        ET.SubElement(case, "failure")
+        tree.write(xml_path, encoding="utf-8")
         path.write_text(json.dumps(report))
         result = diagnose(self.root)
         self.assertEqual(result["status"], "failed")
@@ -321,3 +336,55 @@ class DiagnosticsTests(unittest.TestCase):
         path.unlink()
         path.write_bytes(b"x" * (4 * 1024 * 1024 + 1))
         self.assertEqual(diagnose(self.root)["status"], "invalid")
+
+    def test_junit_equal_count_wrong_identity_rejected(self):
+        self.complete()
+        path = self.root / "junit.xml"
+        path.write_text(path.read_text().replace("test_a", "test_replaced"))
+        self.assertEqual(diagnose(self.root)["status"], "invalid")
+
+    def test_junit_wrong_outcome_with_same_overall_failure_rejected(self):
+        self.complete(False)
+        path = self.root / "junit.xml"
+        path.write_text(
+            path.read_text()
+            .replace('failures="1"', 'failures="0"')
+            .replace('errors="0"', 'errors="1"')
+            .replace("<failure>", "<error>")
+            .replace("</failure>", "</error>")
+        )
+        self.assertEqual(diagnose(self.root)["status"], "invalid")
+
+    def test_real_mixed_subtests_match_parent_outcome(self):
+        from scripts.run_core_ci import run_suite
+
+        class Fixture(unittest.TestCase):
+            def test_mix(self):
+                with self.subTest(value=1):
+                    self.fail("assertion")
+                with self.subTest(value=2):
+                    raise RuntimeError("exception")
+                with self.subTest(value=3):
+                    self.skipTest("optional")
+
+        output = self.root / "mixed"
+        report = run_suite(
+            unittest.defaultTestLoader.loadTestsFromTestCase(Fixture), output, max_skips=1
+        )
+        self.assertEqual(report["failures"][0]["parent_test"], report["errors"][0]["parent_test"])
+        result = diagnose(output)
+        self.assertEqual(result["status"], "failed")
+        self.assertTrue(result["junit_checked"])
+
+    def test_policy_name_replacement_rejected(self):
+        from scripts.run_core_ci import run_suite
+
+        class Fixture(unittest.TestCase):
+            def test_skip(self):
+                self.skipTest("unavailable")
+
+        output = self.root / "policy"
+        run_suite(unittest.defaultTestLoader.loadTestsFromTestCase(Fixture), output)
+        path = output / "junit.xml"
+        path.write_text(path.read_text().replace("skip_budget_exceeded", "invented_policy"))
+        self.assertEqual(diagnose(output)["status"], "invalid")
