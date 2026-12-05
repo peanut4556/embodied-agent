@@ -642,6 +642,8 @@ embodied-agent/
 
 最新逐用例核对：[JUnit 身份与结果](docs/core-ci.md#junit-用例身份与逐用例结果核对)，记录子测试父用例关系，识别同数量但身份、结果类型或策略名称被替换的报告。
 
+最新时间证据校验：[JUnit 耗时完整性](docs/core-ci.md#junit-耗时完整性与舍入规则)，逐用例对齐 JSON 六位小数，并校验套件与总报告耗时汇总。
+
 ## License
 
 Apache License 2.0。参见 [LICENSE](LICENSE)。

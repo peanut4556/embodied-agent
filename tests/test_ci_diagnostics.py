@@ -45,9 +45,11 @@ class DiagnosticsTests(unittest.TestCase):
             )
         )
         failure = "" if successful else "<failure>failed</failure>"
-        counts = f'tests="1" failures="{int(not successful)}" errors="0" skipped="0"'
+        counts = (
+            f'time="0.100000" tests="1" failures="{int(not successful)}" errors="0" skipped="0"'
+        )
         (self.root / "junit.xml").write_text(
-            f'<testsuites {counts}><testsuite name="core" {counts}><testcase classname="m.C" name="test_a">{failure}</testcase></testsuite></testsuites>'
+            f'<testsuites {counts}><testsuite name="core" {counts}><testcase classname="m.C" name="test_a" time="0.100000">{failure}</testcase></testsuite></testsuites>'
         )
         inventory = {
             "schema": 1,
@@ -153,10 +155,17 @@ class DiagnosticsTests(unittest.TestCase):
         root.set("tests", "2")
         root.set("failures", "2")
         suite = ET.SubElement(
-            root, "testsuite", name="ci-policy", tests="1", failures="1", errors="0", skipped="0"
+            root,
+            "testsuite",
+            name="ci-policy",
+            time="0",
+            tests="1",
+            failures="1",
+            errors="0",
+            skipped="0",
         )
         case = ET.SubElement(
-            suite, "testcase", classname="ci.policy", name="execution_inventory_mismatch"
+            suite, "testcase", classname="ci.policy", name="execution_inventory_mismatch", time="0"
         )
         ET.SubElement(case, "failure")
         tree.write(xml_path, encoding="utf-8")
@@ -388,3 +397,40 @@ class DiagnosticsTests(unittest.TestCase):
         path = output / "junit.xml"
         path.write_text(path.read_text().replace("skip_budget_exceeded", "invented_policy"))
         self.assertEqual(diagnose(output)["status"], "invalid")
+
+    def test_junit_invalid_time_formats_rejected(self):
+        self.complete()
+        path = self.root / "junit.xml"
+        original = path.read_text()
+        for value in ("-1", "NaN", "Infinity", "1e-1", "0.1000001", ""):
+            path.write_text(original.replace('time="0.100000"', f'time="{value}"', 1))
+            self.assertEqual(diagnose(self.root)["status"], "invalid")
+
+    def test_junit_each_time_level_checked(self):
+        import xml.etree.ElementTree as ET
+
+        self.complete()
+        path = self.root / "junit.xml"
+        original = path.read_bytes()
+        for selector in (".", "./testsuite", "./testsuite/testcase"):
+            root = ET.fromstring(original)
+            root.find(selector).set("time", "0.200000")
+            path.write_bytes(ET.tostring(root))
+            self.assertEqual(diagnose(self.root)["status"], "invalid")
+
+    def test_junit_rounds_case_time_to_writer_precision(self):
+        self.complete()
+        path = self.root / "tests.json"
+        report = json.loads(path.read_text())
+        report["test_timings"][0]["duration_s"] = 0.1000004
+        path.write_text(json.dumps(report))
+        self.assertEqual(diagnose(self.root)["status"], "passed")
+        report["test_timings"][0]["duration_s"] = 0.1000006
+        path.write_text(json.dumps(report))
+        self.assertEqual(diagnose(self.root)["status"], "invalid")
+
+    def test_junit_missing_time_rejected(self):
+        self.complete()
+        path = self.root / "junit.xml"
+        path.write_text(path.read_text().replace(' time="0.100000"', "", 1))
+        self.assertEqual(diagnose(self.root)["status"], "invalid")

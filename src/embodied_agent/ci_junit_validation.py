@@ -2,6 +2,7 @@
 
 import re
 import xml.etree.ElementTree as ET
+from decimal import Decimal
 
 
 def xml_identity(identity):
@@ -41,6 +42,13 @@ def expected_cases(report):
     return cases
 
 
+def read_time(node):
+    value = node.get("time", "")
+    if re.fullmatch(r"[0-9]{1,20}(?:\.[0-9]{1,6})?", value) is None:
+        raise ValueError("JUnit time must be a nonnegative decimal with at most six places")
+    return Decimal(value)
+
+
 def validate_junit(path, report):
     if path.is_symlink() or not path.is_file():
         raise ValueError("regular JUnit file required")
@@ -65,6 +73,11 @@ def validate_junit(path, report):
     expected = expected_cases(report)
     actual = {}
     policy_cases = []
+    expected_times = {
+        xml_identity(row["test"]): Decimal(f"{row['duration_s']:.6f}")
+        for row in report["test_timings"]
+    }
+    total_time = Decimal(0)
 
     def check_counts(node, counts):
         for key in keys:
@@ -79,6 +92,7 @@ def validate_junit(path, report):
         names.add(name)
         counts = dict.fromkeys(keys, 0)
         identities = set()
+        suite_time = Decimal(0)
         for case in suite:
             if case.tag != "testcase" or not case.get("name") or case.get("classname") is None:
                 raise ValueError("invalid JUnit case")
@@ -86,6 +100,13 @@ def validate_junit(path, report):
             if identity in identities:
                 raise ValueError("duplicate JUnit case")
             identities.add(identity)
+            duration = read_time(case)
+            expected_time = (
+                expected_times.get(identity, Decimal(0)) if name == "core" else Decimal(0)
+            )
+            if duration != expected_time:
+                raise ValueError("JUnit case time disagrees with JSON")
+            suite_time += duration
             outcomes = list(case)
             if len(outcomes) > 1 or any(
                 node.tag not in ("failure", "error", "skipped") for node in outcomes
@@ -105,11 +126,16 @@ def validate_junit(path, report):
                         outcomes[0].tag
                     ]
                 ] += 1
+        if abs(read_time(suite) - suite_time) > Decimal("0.000001"):
+            raise ValueError("JUnit suite time disagrees with case sum")
+        total_time += read_time(suite)
         check_counts(suite, counts)
         if name == "core":
             core_count = counts["tests"]
         for key in keys:
             totals[key] += counts[key]
+    if abs(read_time(root) - total_time) > Decimal("0.000001"):
+        raise ValueError("JUnit root time disagrees with suite sum")
     check_counts(root, totals)
     if list(actual.items()) != list(expected.items()):
         raise ValueError("JUnit identities or outcomes disagree with JSON")
