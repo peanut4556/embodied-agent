@@ -597,3 +597,22 @@ PYTHONPATH=src .venv/bin/python -m embodied_agent.ci_comparison \
 新增四项回归覆盖单次慢基线、中间运行失败造成的不稳定结果、重复/不足/当前混入基线拒绝，以及基线用例范围变化与新增/移除的区分。工具仍不加入自动性能阻断，退出码 0 表示比较完成而非当前 CI 成功。
 
 本轮完整本地 CI 14 阶段通过，425 个唯一核心测试通过且零跳过；使用三份已有真实报告完成多基线比较，共同用例无结果变化或基线结果波动。两条构建路径各完成 32 阶段安装验收，内容比较及证据复核通过。结果与 comparison.json 位于 outputs/evaluations/local-ci-multibaseline-v1；云端仍待 push 后确认。
+
+## 比较结果的 Markdown 与 JSON 导出
+
+比较 CLI 新增可选 --output，指向尚不存在的目录，成功后保存 comparison.json 与 comparison.md；标准输出仍为 JSON，未指定参数时保持原有行为。先完成输入验证、比较及文本生成，再独占创建目录；目录已存在返回错误，不覆盖已有证据。写入中断或磁盘错误可能留下部分导出目录，重试应使用新目录，不宣称两个文件事务性同时落盘。
+
+```sh
+PYTHONPATH=src .venv/bin/python -m embodied_agent.ci_comparison \
+  --baseline outputs/evaluations/local-ci-multibaseline-v1/test-results/tests.json \
+  --current outputs/evaluations/local-ci-comparison-export-v2/test-results/tests.json \
+  --output outputs/evaluations/comparison-export-review
+```
+
+Markdown 同时支持单基线和多基线。顶部明确 Current test result 的 PASS/FAIL，避免将比较命令成功误解为测试成功；后续展示分类数量、结果变化、增删身份、基线成员变化、不稳定基线及变慢用例。保留源文件摘要和门槛，单基线还展示前后策略问题。
+
+每类最多展示 20 条，每条描述最多 300 字符，超出时给出摘录说明，完整数据仍在 JSON。标识及描述采用 HTML 转义、压平换行并处理表格分隔符，防止测试名字改变文档结构。它是便于审阅的报告，不生成执行建议、不自动上传、不更改原报告或 CI 门槛。
+
+新增四项回归覆盖比较完成但当前失败的明确展示、超长列表和特殊字符、双文件内容一致及既有目录保留、无效输入不创建导出目录。
+
+本轮完整本地 CI 14 阶段通过，429 个唯一核心测试通过且零跳过；真实 CLI 导出完成，与上一轮相比新增 4 项、已有用例结果变化 0 项。两条构建路径各完成 32 阶段安装验收，内容比较及证据复核通过。报告位于 outputs/evaluations/comparison-export-review；云端仍待 push 后确认。

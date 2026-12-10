@@ -127,3 +127,58 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(result["baseline_membership_changes"], ["occasional"])
         self.assertEqual(result["added"], ["new"])
         self.assertEqual(result["removed"], [])
+
+    def test_markdown_failure_is_distinct_from_completed_comparison(self):
+        from embodied_agent.ci_comparison import render_comparison
+
+        self.write(self.before, {"a": 1})
+        self.write(self.after, {"a": 2}, failures=["a"])
+        text = render_comparison(compare(self.before, self.after))
+        self.assertIn("Current test result: **FAIL**", text)
+        self.assertIn("passed → failure", text)
+        self.assertIn("Current SHA-256:", text)
+
+    def test_markdown_excerpts_are_bounded_and_escaped(self):
+        from embodied_agent.ci_comparison import render_comparison
+
+        self.write(self.before, {"a": 1})
+        self.write(self.after, {"a": 1, **{f"<script>|{i}" + "x" * 400: 1 for i in range(25)}})
+        text = render_comparison(compare(self.before, self.after))
+        self.assertNotIn("<script>", text)
+        self.assertIn("&lt;script&gt;&#124;", text)
+        self.assertIn("first 20 of 25", text)
+        self.assertNotIn("x" * 400, text)
+
+    def test_saved_reports_match_and_existing_directory_is_preserved(self):
+        from embodied_agent.ci_comparison import render_comparison, save_comparison
+
+        self.write(self.before, {"a": 1})
+        result = compare(self.before, self.before)
+        output = self.root / "export"
+        save_comparison(output, result)
+        self.assertEqual(json.loads((output / "comparison.json").read_text()), result)
+        self.assertEqual((output / "comparison.md").read_text(), render_comparison(result))
+        with self.assertRaises(FileExistsError):
+            save_comparison(output, result)
+        self.assertEqual(json.loads((output / "comparison.json").read_text()), result)
+
+    def test_cli_invalid_input_does_not_create_export(self):
+        import contextlib
+        import io
+
+        from embodied_agent.ci_comparison import main
+
+        output = self.root / "export"
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = main(
+                [
+                    "--baseline",
+                    str(self.before),
+                    "--current",
+                    str(self.after),
+                    "--output",
+                    str(output),
+                ]
+            )
+        self.assertEqual(code, 3)
+        self.assertFalse(output.exists())

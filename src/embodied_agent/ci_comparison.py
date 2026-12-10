@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import html
 import json
 import math
 from decimal import Decimal
@@ -167,10 +168,108 @@ def compare_many(baselines, current, *, min_increase_s=0.05, min_ratio=2.0):
     }
 
 
+def render_comparison(report):
+    """Readable bounded excerpts; the JSON artifact retains the complete lists."""
+
+    def safe(value):
+        text = " ".join(str(value).split())
+        if len(text) > 300:
+            text = text[:300] + "…"
+        return html.escape(text).replace("|", "&#124;")
+
+    lines = [
+        "# Core test comparison",
+        "",
+        "Current test result: **" + ("PASS" if report["current_successful"] else "FAIL") + "**",
+        "",
+        "Comparison completion does not mean the current tests passed.",
+        "",
+        "Timing observations are advisory; baseline environments may differ.",
+        "",
+        "## Change counts",
+        "",
+        "| Category | Count |",
+        "| --- | ---: |",
+    ]
+    sections = (
+        ("Outcome changes", "outcome_changes"),
+        ("Added identities", "added"),
+        ("Removed identities", "removed"),
+        ("Variable baseline membership", "baseline_membership_changes"),
+        ("Unstable baseline outcomes", "unstable_baseline_outcomes"),
+        ("Slower tests", "slower_tests"),
+    )
+    for label, key in sections:
+        lines.append(f"| {label} | {len(report.get(key, []))} |")
+    for label, key in sections:
+        entries = report.get(key, [])
+        if not entries:
+            continue
+        lines.extend(["", "## " + label, ""])
+        for entry in entries[:20]:
+            if isinstance(entry, str):
+                detail = entry
+            elif key == "outcome_changes":
+                detail = f"{entry['test']}: {entry['before']} → {entry['after']}"
+            elif key == "unstable_baseline_outcomes":
+                detail = entry["test"] + ": " + ", ".join(entry["baseline_outcomes"])
+            else:
+                baseline = entry.get("baseline_median_s", entry.get("baseline_s"))
+                detail = f"{entry['test']}: {baseline:.6f} s → {entry['current_s']:.6f} s (+{entry['increase_s']:.6f} s)"
+            lines.append("- <code>" + safe(detail) + "</code>")
+        if len(entries) > 20:
+            lines.append(
+                f"Only the first 20 of {len(entries)} entries are shown; see comparison.json."
+            )
+    if "policy_before" in report:
+        lines.extend(
+            [
+                "",
+                "## Policy issues",
+                "",
+                "Before: <code>" + safe(report["policy_before"]) + "</code>",
+                "After: <code>" + safe(report["policy_after"]) + "</code>",
+            ]
+        )
+    hashes = report["baseline_sha256"]
+    hashes = hashes if isinstance(hashes, list) else [hashes]
+    lines.extend(
+        [
+            "",
+            "## Inputs and thresholds",
+            "",
+            "Baseline observations: " + str(len(hashes)),
+            "Current SHA-256: <code>" + safe(report["current_sha256"]) + "</code>",
+        ]
+    )
+    for value in hashes:
+        lines.append("- Baseline SHA-256: <code>" + safe(value) + "</code>")
+    lines.extend(
+        [
+            "",
+            "Thresholds: <code>" + safe(report["thresholds"]) + "</code>",
+            "",
+            "Identifiers and descriptions are excerpted to 300 characters; complete values remain in JSON.",
+            "",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def save_comparison(directory, report):
+    payload = json.dumps(report, indent=2, allow_nan=False) + "\n"
+    markdown = render_comparison(report)
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=False)
+    (directory / "comparison.json").write_text(payload, encoding="utf-8")
+    (directory / "comparison.md").write_text(markdown, encoding="utf-8")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", required=True, type=Path, action="append")
     parser.add_argument("--current", required=True, type=Path)
+    parser.add_argument("--output", type=Path, help="new directory for JSON and Markdown reports")
     parser.add_argument("--min-increase-s", type=float, default=0.05)
     parser.add_argument("--min-ratio", type=float, default=2.0)
     args = parser.parse_args(argv)
@@ -182,6 +281,8 @@ def main(argv=None):
             min_increase_s=args.min_increase_s,
             min_ratio=args.min_ratio,
         )
+        if args.output is not None:
+            save_comparison(args.output, report)
     except (OSError, ValueError, TypeError, KeyError) as exc:
         print(json.dumps({"schema": 1, "comparison_complete": False, "error": str(exc)}))
         return 3

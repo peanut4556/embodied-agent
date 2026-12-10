@@ -650,6 +650,8 @@ embodied-agent/
 
 最新比较扩展：[多基线稳定性分析](docs/core-ci.md#多基线结果稳定性与中位数比较)，区分基线波动、范围变化和当前结果变化，以耗时中位数减少单次异常影响。
 
+最新比较交付：[Markdown 与 JSON 导出](docs/core-ci.md#比较结果的-markdown-与-json-导出)，生成可直接审阅的差异摘要，保存完整结构化结果，拒绝覆盖已有导出目录。
+
 ## License
 
 Apache License 2.0。参见 [LICENSE](LICENSE)。
