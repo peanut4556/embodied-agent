@@ -555,3 +555,25 @@ JSON 报告保留原有事件列表及统计，门槛判定、退出码和测试
 新增五项回归覆盖大小边界和空文件、非法限制参数、目录/符号链接/FIFO、打开期间文件替换与描述符关闭、初次检查后文件增长。统一入口避免不同报告读法逐渐偏离，但不是对所有文件系统攻击的完整防护。
 
 本轮完整本地 CI 14 阶段通过，416 个唯一核心测试通过且零跳过；统一读取入口下的进度、JSON、JUnit 和总览检查通过。两条构建路径各完成 32 阶段安装验收，内容比较及证据复核通过。结果位于 outputs/evaluations/local-ci-artifact-reader-v2，云端仍待 push 后确认。
+
+## 两次核心测试报告比较
+
+新增只读 CLI，用于比较明确指定的基线和当前 tests.json：
+
+```sh
+PYTHONPATH=src .venv/bin/python -m embodied_agent.ci_comparison \
+  --baseline outputs/evaluations/local-ci-artifact-reader-v2/test-results/tests.json \
+  --current outputs/evaluations/local-ci-comparison-v1/test-results/tests.json
+```
+
+输入复用有界普通文件读取和报告语义校验，不导入测试、不修改报告、不自动选择基线。输出包括两个输入文件的 SHA-256、各自成功标记、added/removed、outcome_changes、前后策略问题以及 slower_tests。结果按稳定 ID 对齐，不依赖列表位置；fixture 错误等事件 ID 也可能出现于新增/移除列表，不应全部解释为测试代码新增。
+
+耗时提示默认同时满足增加至少 0.05 秒和至少为基线的 2 倍，可通过 --min-increase-s 与 --min-ratio 调整，参数必须有限正数且倍率大于 1。只比较两边都有计时的用例，按增加秒数降序排列。基线为零或比值超出有限浮点范围时 ratio 为 null，仍保留原始前后秒数及增量，避免输出 Infinity。
+
+状态合并优先级为 error、failure、unexpected_success、skipped、expected_failure、passed；使用 parent_test 归并子测试，缺少父用例信息的旧报告按原 test 标识比较。报告比较不复核整份产物归档、XML 或来源环境一致性，也不证明真实性。两次运行的耗时只是观察，不是统计性能回归结论；机器负载、缓存与环境差异可能影响结果，不自动修改 CI 门槛。
+
+退出 0 表示比较成功完成，即使 current_successful 为 false；无效输入或参数退出 3 并输出 comparison_complete:false。未接入自动性能阻断，使用者必须阅读当前成功状态和差异内容。
+
+新增五项回归覆盖增删与结果变化、双耗时门槛、零基线 JSON 可序列化、只读与自比较摘要、非法阈值和报告拒绝。
+
+本轮完整本地 CI 14 阶段通过，421 个唯一核心测试通过且零跳过；与上一轮真实报告比较，新增 5 项、移除 0 项、已有用例结果变化 0 项。两条构建路径各完成 32 阶段安装验收，内容比较和证据复核通过。比较输出保存在 outputs/evaluations/local-ci-comparison-v1/comparison.json；云端仍待 push 后确认。
