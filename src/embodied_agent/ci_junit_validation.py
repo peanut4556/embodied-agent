@@ -4,6 +4,8 @@ import re
 import xml.etree.ElementTree as ET
 from decimal import Decimal
 
+from embodied_agent.ci_artifact_io import read_artifact
+
 
 def xml_identity(identity):
     if not isinstance(identity, str) or not identity:
@@ -50,12 +52,7 @@ def read_time(node):
 
 
 def validate_junit(path, report):
-    if path.is_symlink() or not path.is_file():
-        raise ValueError("regular JUnit file required")
-    with path.open("rb") as stream:
-        raw = stream.read(4 * 1024 * 1024 + 1)
-    if len(raw) > 4 * 1024 * 1024:
-        raise ValueError("JUnit report too large")
+    raw = read_artifact(path)
     # The writer emits UTF-8 without DTDs. Reject declarations before parsing.
     text = raw.decode("utf-8")
     if "<!DOCTYPE" in text or "<!ENTITY" in text:

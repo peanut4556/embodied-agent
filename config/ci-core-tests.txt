@@ -50,3 +50,4 @@ test_ci_environment
 test_ci_junit
 test_ci_progress
 test_ci_diagnostics
+test_ci_artifact_io

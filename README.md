@@ -644,6 +644,8 @@ embodied-agent/
 
 最新时间证据校验：[JUnit 耗时完整性](docs/core-ci.md#junit-耗时完整性与舍入规则)，逐用例对齐 JSON 六位小数，并校验套件与总报告耗时汇总。
 
+最新诊断读取保障：[统一有界读取](docs/core-ci.md#诊断产物的统一有界读取)，拒绝特殊文件与符号链接，打开后核对文件身份，并统一限制报告大小。
+
 ## License
 
 Apache License 2.0。参见 [LICENSE](LICENSE)。

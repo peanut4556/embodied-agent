@@ -4,6 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
+from embodied_agent.ci_artifact_io import read_artifact
 from embodied_agent.ci_junit_validation import validate_junit
 from embodied_agent.ci_progress import inspect_progress
 from embodied_agent.ci_report_validation import digest, validate_inventory, validate_report
@@ -11,12 +12,7 @@ from embodied_agent.recovery_json import parse_recovery_json
 
 
 def read_json(path):
-    if path.is_symlink() or not path.is_file():
-        raise ValueError("expected a regular report file")
-    with path.open("rb") as stream:
-        raw = stream.read(4 * 1024 * 1024 + 1)
-    if len(raw) > 4 * 1024 * 1024:
-        raise ValueError("report too large")
+    raw = read_artifact(path)
     value = parse_recovery_json(raw.decode("utf-8"))
     if not isinstance(value, dict):
         raise TypeError("report object required")

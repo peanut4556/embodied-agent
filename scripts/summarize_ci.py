@@ -6,6 +6,7 @@ import json
 import math
 from pathlib import Path
 
+from embodied_agent.ci_artifact_io import read_artifact
 from embodied_agent.ci_pipeline_contract import CONTRACT, STAGES, validate_success
 from embodied_agent.ci_progress import inspect_progress
 from embodied_agent.recovery_json import parse_recovery_json
@@ -87,12 +88,7 @@ def execution_rows(stages):
 
 
 def read_report(path):
-    if path.is_symlink() or not path.is_file():
-        raise ValueError("regular report required")
-    with path.open("rb") as stream:
-        raw = stream.read(4 * 1024 * 1024 + 1)
-    if len(raw) > 4 * 1024 * 1024:
-        raise ValueError("report too large")
+    raw = read_artifact(path)
     return parse_recovery_json(raw.decode("utf-8"))
 
 
