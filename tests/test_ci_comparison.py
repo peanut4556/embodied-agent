@@ -76,3 +76,54 @@ class ComparisonTests(unittest.TestCase):
         self.after.write_text("{}")
         with self.assertRaises(ValueError):
             compare(self.before, self.after)
+
+    def baselines(self, times=(1, 1.1, 20), failures=()):
+        paths = []
+        for index, duration in enumerate(times):
+            path = self.root / f"baseline-{index}.json"
+            self.write(path, {"a": duration}, failures=["a"] if index in failures else [])
+            paths.append(path)
+        return paths
+
+    def test_multi_baseline_median_resists_one_slow_run(self):
+        from embodied_agent.ci_comparison import compare_many
+
+        paths = self.baselines()
+        self.write(self.after, {"a": 3})
+        result = compare_many(paths, self.after)
+        self.assertEqual(result["slower_tests"][0]["baseline_median_s"], 1.1)
+        self.assertEqual(result["slower_tests"][0]["baseline_max_s"], 20)
+
+    def test_unstable_outcome_not_reported_as_new_regression(self):
+        from embodied_agent.ci_comparison import compare_many
+
+        paths = self.baselines(failures=[1])
+        self.write(self.after, {"a": 30}, failures=["a"])
+        result = compare_many(paths, self.after)
+        self.assertEqual(result["outcome_changes"], [])
+        self.assertEqual(result["slower_tests"], [])
+        self.assertEqual(result["unstable_baseline_outcomes"][0]["test"], "a")
+
+    def test_duplicate_current_and_insufficient_baselines_rejected(self):
+        from embodied_agent.ci_comparison import compare_many
+
+        paths = self.baselines()
+        self.write(self.after, {"a": 3})
+        for values, current in (
+            (paths[:2], self.after),
+            ([paths[0]] * 3, self.after),
+            (paths, paths[0]),
+        ):
+            with self.assertRaises(ValueError):
+                compare_many(values, current)
+
+    def test_membership_variation_separated_from_added_removed(self):
+        from embodied_agent.ci_comparison import compare_many
+
+        paths = self.baselines()
+        self.write(paths[1], {"a": 2, "occasional": 1})
+        self.write(self.after, {"a": 3, "new": 1})
+        result = compare_many(paths, self.after)
+        self.assertEqual(result["baseline_membership_changes"], ["occasional"])
+        self.assertEqual(result["added"], ["new"])
+        self.assertEqual(result["removed"], [])

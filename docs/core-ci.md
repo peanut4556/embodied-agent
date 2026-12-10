@@ -577,3 +577,23 @@ PYTHONPATH=src .venv/bin/python -m embodied_agent.ci_comparison \
 新增五项回归覆盖增删与结果变化、双耗时门槛、零基线 JSON 可序列化、只读与自比较摘要、非法阈值和报告拒绝。
 
 本轮完整本地 CI 14 阶段通过，421 个唯一核心测试通过且零跳过；与上一轮真实报告比较，新增 5 项、移除 0 项、已有用例结果变化 0 项。两条构建路径各完成 32 阶段安装验收，内容比较和证据复核通过。比较输出保存在 outputs/evaluations/local-ci-comparison-v1/comparison.json；云端仍待 push 后确认。
+
+## 多基线结果稳定性与中位数比较
+
+ci_comparison 的 --baseline 可重复提供。单个参数保持原有两次比较行为；多个参数要求 3～20 份完整报告，两个基线不被接受。输入内容摘要不能重复，当前报告也不能与任何基线内容相同，以避免重复文件被当作更多观察；这不证明报告来自独立采样或相同环境。
+
+```sh
+PYTHONPATH=src .venv/bin/python -m embodied_agent.ci_comparison \
+  --baseline outputs/evaluations/local-ci-junit-identities-v1/test-results/tests.json \
+  --baseline outputs/evaluations/local-ci-junit-timing-v2/test-results/tests.json \
+  --baseline outputs/evaluations/local-ci-artifact-reader-v2/test-results/tests.json \
+  --current outputs/evaluations/local-ci-multibaseline-v1/test-results/tests.json
+```
+
+多基线输出 mode 为 multiple_baselines。只有所有基线都存在、且归并结果一致的用例才进入稳定结果变化比较；结果在基线间波动的用例列入 unstable_baseline_outcomes，同时排除出耗时增长列表。只有部分基线出现的 ID 列入 baseline_membership_changes；added 指当前出现但任何基线都没有，removed 指所有基线都有但当前没有，避免将基线范围变化误解为本次删除。
+
+耗时使用稳定用例在所有基线中的中位数，沿用绝对增量和倍率双门槛，并输出 baseline_min_s/baseline_max_s。单个慢基线不直接抬高中位数；但仍只是所选运行的观察，不提供置信区间、不认定 flaky 根因，也不保证不同机器/代码版本的耗时可比。中位数通过十进制计算，避免有限大浮点数求平均溢出。结果列表固定排序，源报告只读。
+
+新增四项回归覆盖单次慢基线、中间运行失败造成的不稳定结果、重复/不足/当前混入基线拒绝，以及基线用例范围变化与新增/移除的区分。工具仍不加入自动性能阻断，退出码 0 表示比较完成而非当前 CI 成功。
+
+本轮完整本地 CI 14 阶段通过，425 个唯一核心测试通过且零跳过；使用三份已有真实报告完成多基线比较，共同用例无结果变化或基线结果波动。两条构建路径各完成 32 阶段安装验收，内容比较及证据复核通过。结果与 comparison.json 位于 outputs/evaluations/local-ci-multibaseline-v1；云端仍待 push 后确认。

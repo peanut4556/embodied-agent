@@ -4,7 +4,9 @@ import argparse
 import hashlib
 import json
 import math
+from decimal import Decimal
 from pathlib import Path
+from statistics import median
 
 from embodied_agent.ci_artifact_io import read_artifact
 from embodied_agent.ci_report_validation import validate_report
@@ -38,12 +40,16 @@ def outcomes(report):
     return result
 
 
-def compare(baseline, current, *, min_increase_s=0.05, min_ratio=2.0):
+def validate_thresholds(min_increase_s, min_ratio):
     for value in (min_increase_s, min_ratio):
         if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
             raise ValueError("comparison thresholds must be finite positive numbers")
     if min_ratio <= 1:
         raise ValueError("min_ratio must exceed one")
+
+
+def compare(baseline, current, *, min_increase_s=0.05, min_ratio=2.0):
+    validate_thresholds(min_increase_s, min_ratio)
     old, old_hash = load_report(baseline)
     new, new_hash = load_report(current)
     before, after = outcomes(old), outcomes(new)
@@ -90,16 +96,88 @@ def compare(baseline, current, *, min_increase_s=0.05, min_ratio=2.0):
     }
 
 
+def compare_many(baselines, current, *, min_increase_s=0.05, min_ratio=2.0):
+    validate_thresholds(min_increase_s, min_ratio)
+    if not 3 <= len(baselines) <= 20:
+        raise ValueError("multi-run comparison requires 3 to 20 baselines")
+    loaded = [load_report(path) for path in baselines]
+    hashes = [sha for _, sha in loaded]
+    if len(set(hashes)) != len(hashes):
+        raise ValueError("duplicate baseline contents do not provide additional observations")
+    new, current_hash = load_report(current)
+    if current_hash in hashes:
+        raise ValueError("current report must not also be a baseline")
+    histories = [outcomes(report) for report, _ in loaded]
+    after = outcomes(new)
+    union = set().union(*(set(row) for row in histories))
+    common = set.intersection(*(set(row) for row in histories))
+    unstable = []
+    changes = []
+    stable = set()
+    for identity in sorted(common):
+        states = sorted({row[identity] for row in histories})
+        if len(states) != 1:
+            unstable.append({"test": identity, "baseline_outcomes": states})
+        else:
+            stable.add(identity)
+            if identity in after and after[identity] != states[0]:
+                changes.append({"test": identity, "before": states[0], "after": after[identity]})
+    timing_maps = [
+        {row["test"]: row["duration_s"] for row in report["test_timings"]} for report, _ in loaded
+    ]
+    latest_times = {row["test"]: row["duration_s"] for row in new["test_timings"]}
+    slower = []
+    for identity in sorted(stable & set(latest_times)):
+        if any(identity not in row for row in timing_maps):
+            continue
+        values = [row[identity] for row in timing_maps]
+        center, latest = (
+            float(median([Decimal(str(value)) for value in values])),
+            latest_times[identity],
+        )
+        if latest - center >= min_increase_s and latest >= center * min_ratio:
+            slower.append(
+                {
+                    "test": identity,
+                    "baseline_median_s": center,
+                    "baseline_min_s": min(values),
+                    "baseline_max_s": max(values),
+                    "current_s": latest,
+                    "increase_s": latest - center,
+                }
+            )
+    slower.sort(key=lambda row: (-row["increase_s"], row["test"]))
+    return {
+        "schema": 1,
+        "comparison_complete": True,
+        "mode": "multiple_baselines",
+        "baseline_count": len(loaded),
+        "baseline_sha256": hashes,
+        "current_sha256": current_hash,
+        "current_successful": new["successful"],
+        "baseline_successful": [report["successful"] for report, _ in loaded],
+        "added": sorted(set(after) - union),
+        "removed": sorted(common - set(after)),
+        "baseline_membership_changes": sorted(union - common),
+        "unstable_baseline_outcomes": unstable,
+        "outcome_changes": changes,
+        "slower_tests": slower,
+        "thresholds": {"min_increase_s": min_increase_s, "min_ratio": min_ratio},
+        "timing_scope": "Median of supplied runs; no environment equivalence or statistical regression claim.",
+    }
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--baseline", required=True, type=Path)
+    parser.add_argument("--baseline", required=True, type=Path, action="append")
     parser.add_argument("--current", required=True, type=Path)
     parser.add_argument("--min-increase-s", type=float, default=0.05)
     parser.add_argument("--min-ratio", type=float, default=2.0)
     args = parser.parse_args(argv)
     try:
-        report = compare(
-            args.baseline,
+        comparator = compare if len(args.baseline) == 1 else compare_many
+        report = comparator(
+            args.baseline[0] if len(args.baseline) == 1 else args.baseline,
             args.current,
             min_increase_s=args.min_increase_s,
             min_ratio=args.min_ratio,
