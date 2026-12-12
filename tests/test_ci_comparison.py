@@ -220,3 +220,37 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(
             reasons, {"a": "unstable_baseline_outcomes", "new": "not_present_in_all_runs"}
         )
+
+    def test_module_detects_distributed_growth_with_matched_membership(self):
+        from embodied_agent.ci_comparison import render_comparison
+
+        ids = ["pkg.unit.C.a", "pkg.unit.D.b"]
+        self.write(self.before, dict.fromkeys(ids, 0.02))
+        self.write(self.after, {**dict.fromkeys(ids, 0.05), "pkg.unit.C.new": 100})
+        result = compare(self.before, self.after)
+        self.assertEqual(result["slower_tests"], [])
+        self.assertEqual(
+            result["module_timings"],
+            [
+                {
+                    "module": "pkg.unit",
+                    "eligible_tests": 2,
+                    "baseline_median_s": 0.04,
+                    "current_s": 0.1,
+                    "change_s": 0.06,
+                    "flagged": True,
+                }
+            ],
+        )
+        self.assertIn("Slower modules", render_comparison(result))
+
+    def test_module_uses_median_of_run_totals(self):
+        from embodied_agent.ci_comparison import compare_many
+
+        paths = self.baselines()
+        for path, times in zip(paths, [(1, 10), (10, 1), (1, 1)], strict=True):
+            self.write(path, dict(zip(["m.C.a", "m.C.b"], times, strict=True)))
+        self.write(self.after, {"m.C.a": 4, "m.C.b": 5})
+        row = compare_many(paths, self.after)["module_timings"][0]
+        self.assertEqual(row["baseline_median_s"], 11)
+        self.assertFalse(row["flagged"])

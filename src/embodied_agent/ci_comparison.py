@@ -78,6 +78,35 @@ def timing_eligibility(histories, current, timing_maps, current_times):
     return eligible, excluded
 
 
+def module_timings(eligible, baselines, current, min_increase_s, min_ratio):
+    groups = {}
+    for identity in eligible:
+        parts = identity.rsplit(".", 2)
+        module = parts[0] if len(parts) == 3 else "(unclassified)"
+        groups.setdefault(module, []).append(identity)
+    rows = []
+    for module, ids in groups.items():
+        totals = [sum(Decimal(str(times[i])) for i in ids) for times in baselines]
+        baseline = median(totals)
+        latest = sum(Decimal(str(current[i])) for i in ids)
+        delta = latest - baseline
+        row = {
+            "module": module,
+            "eligible_tests": len(ids),
+            "baseline_median_s": float(baseline),
+            "current_s": float(latest),
+            "change_s": float(delta),
+            "flagged": delta >= Decimal(str(min_increase_s))
+            and latest >= baseline * Decimal(str(min_ratio)),
+        }
+        if not all(
+            math.isfinite(row[field]) for field in ("baseline_median_s", "current_s", "change_s")
+        ):
+            raise ValueError("module timing total exceeds supported range")
+        rows.append(row)
+    return sorted(rows, key=lambda row: (-row["change_s"], row["module"]))
+
+
 def compare(baseline, current, *, min_increase_s=0.05, min_ratio=2.0):
     validate_thresholds(min_increase_s, min_ratio)
     old, old_hash = load_report(baseline)
@@ -122,6 +151,9 @@ def compare(baseline, current, *, min_increase_s=0.05, min_ratio=2.0):
         "policy_before": old["policy"]["issues"],
         "policy_after": new["policy"]["issues"],
         "slower_tests": slower,
+        "module_timings": module_timings(
+            eligible, [old_times], new_times, min_increase_s, min_ratio
+        ),
         "timing_eligible_count": len(eligible),
         "timing_exclusions": excluded,
         "thresholds": {"min_increase_s": min_increase_s, "min_ratio": min_ratio},
@@ -194,6 +226,9 @@ def compare_many(baselines, current, *, min_increase_s=0.05, min_ratio=2.0):
         "unstable_baseline_outcomes": unstable,
         "outcome_changes": changes,
         "slower_tests": slower,
+        "module_timings": module_timings(
+            eligible, timing_maps, latest_times, min_increase_s, min_ratio
+        ),
         "timing_eligible_count": len(eligible),
         "timing_exclusions": excluded,
         "thresholds": {"min_increase_s": min_increase_s, "min_ratio": min_ratio},
@@ -256,6 +291,22 @@ def render_comparison(report):
         if len(entries) > 20:
             lines.append(
                 f"Only the first 20 of {len(entries)} entries are shown; see comparison.json."
+            )
+    flagged = [row for row in report.get("module_timings", []) if row["flagged"]]
+    if flagged:
+        lines.extend(
+            [
+                "",
+                "## Slower modules",
+                "",
+                f"Showing {min(20, len(flagged))} of {len(flagged)} flagged modules.",
+                "",
+            ]
+        )
+        for row in flagged[:20]:
+            lines.append(
+                f"- <code>{safe(row['module'])}</code> ({row['eligible_tests']} cases), "
+                f"{row['baseline_median_s']:.6f} s → {row['current_s']:.6f} s"
             )
     if "policy_before" in report:
         lines.extend(
