@@ -49,6 +49,35 @@ def validate_thresholds(min_increase_s, min_ratio):
         raise ValueError("min_ratio must exceed one")
 
 
+def timing_eligibility(histories, current, timing_maps, current_times):
+    identities = set(current).union(*(set(row) for row in histories))
+    eligible, excluded = [], []
+    for identity in sorted(identities):
+        states = [row.get(identity) for row in histories]
+        latest = current.get(identity)
+        reason = None
+        if latest is None or any(state is None for state in states):
+            reason = "not_present_in_all_runs"
+        elif len(set(states)) != 1:
+            reason = "unstable_baseline_outcomes"
+        elif latest != "passed" or states[0] != "passed":
+            reason = "nonpassing_outcome"
+        elif identity not in current_times or any(identity not in row for row in timing_maps):
+            reason = "missing_top_level_timing"
+        if reason:
+            excluded.append(
+                {
+                    "test": identity,
+                    "reason": reason,
+                    "baseline_outcomes": states,
+                    "current_outcome": latest,
+                }
+            )
+        else:
+            eligible.append(identity)
+    return eligible, excluded
+
+
 def compare(baseline, current, *, min_increase_s=0.05, min_ratio=2.0):
     validate_thresholds(min_increase_s, min_ratio)
     old, old_hash = load_report(baseline)
@@ -58,7 +87,8 @@ def compare(baseline, current, *, min_increase_s=0.05, min_ratio=2.0):
     old_times = {row["test"]: row["duration_s"] for row in old["test_timings"]}
     new_times = {row["test"]: row["duration_s"] for row in new["test_timings"]}
     slower = []
-    for identity in sorted(old_times.keys() & new_times.keys()):
+    eligible, excluded = timing_eligibility([before], after, [old_times], new_times)
+    for identity in eligible:
         previous, latest = old_times[identity], new_times[identity]
         increase = latest - previous
         if increase >= min_increase_s and latest >= previous * min_ratio:
@@ -92,6 +122,8 @@ def compare(baseline, current, *, min_increase_s=0.05, min_ratio=2.0):
         "policy_before": old["policy"]["issues"],
         "policy_after": new["policy"]["issues"],
         "slower_tests": slower,
+        "timing_eligible_count": len(eligible),
+        "timing_exclusions": excluded,
         "thresholds": {"min_increase_s": min_increase_s, "min_ratio": min_ratio},
         "timing_scope": "Single-run observations; not a statistical performance regression verdict.",
     }
@@ -128,9 +160,8 @@ def compare_many(baselines, current, *, min_increase_s=0.05, min_ratio=2.0):
     ]
     latest_times = {row["test"]: row["duration_s"] for row in new["test_timings"]}
     slower = []
-    for identity in sorted(stable & set(latest_times)):
-        if any(identity not in row for row in timing_maps):
-            continue
+    eligible, excluded = timing_eligibility(histories, after, timing_maps, latest_times)
+    for identity in eligible:
         values = [row[identity] for row in timing_maps]
         center, latest = (
             float(median([Decimal(str(value)) for value in values])),
@@ -163,6 +194,8 @@ def compare_many(baselines, current, *, min_increase_s=0.05, min_ratio=2.0):
         "unstable_baseline_outcomes": unstable,
         "outcome_changes": changes,
         "slower_tests": slower,
+        "timing_eligible_count": len(eligible),
+        "timing_exclusions": excluded,
         "thresholds": {"min_increase_s": min_increase_s, "min_ratio": min_ratio},
         "timing_scope": "Median of supplied runs; no environment equivalence or statistical regression claim.",
     }
@@ -198,6 +231,7 @@ def render_comparison(report):
         ("Variable baseline membership", "baseline_membership_changes"),
         ("Unstable baseline outcomes", "unstable_baseline_outcomes"),
         ("Slower tests", "slower_tests"),
+        ("Excluded from timing comparison", "timing_exclusions"),
     )
     for label, key in sections:
         lines.append(f"| {label} | {len(report.get(key, []))} |")
@@ -211,6 +245,8 @@ def render_comparison(report):
                 detail = entry
             elif key == "outcome_changes":
                 detail = f"{entry['test']}: {entry['before']} → {entry['after']}"
+            elif key == "timing_exclusions":
+                detail = entry["test"] + ": " + entry["reason"]
             elif key == "unstable_baseline_outcomes":
                 detail = entry["test"] + ": " + ", ".join(entry["baseline_outcomes"])
             else:

@@ -182,3 +182,41 @@ class ComparisonTests(unittest.TestCase):
             )
         self.assertEqual(code, 3)
         self.assertFalse(output.exists())
+
+    def test_single_failure_growth_is_excluded_from_timing(self):
+        self.write(self.before, {"a": 1})
+        self.write(self.after, {"a": 20}, failures=["a"])
+        result = compare(self.before, self.after)
+        self.assertEqual(result["slower_tests"], [])
+        self.assertEqual(result["timing_eligible_count"], 0)
+        self.assertEqual(result["timing_exclusions"][0]["reason"], "nonpassing_outcome")
+        self.assertEqual(len(result["outcome_changes"]), 1)
+
+    def test_recovery_and_stable_failure_are_not_timing_comparisons(self):
+        self.write(self.before, {"a": 1}, failures=["a"])
+        for failures in ([], ["a"]):
+            self.write(self.after, {"a": 20}, failures=failures)
+            self.assertEqual(compare(self.before, self.after)["slower_tests"], [])
+
+    def test_multibaseline_current_failure_excluded_with_reason(self):
+        from embodied_agent.ci_comparison import compare_many, render_comparison
+
+        paths = self.baselines(times=(1, 1.1, 1.2))
+        self.write(self.after, {"a": 30}, failures=["a"])
+        result = compare_many(paths, self.after)
+        self.assertEqual(result["slower_tests"], [])
+        self.assertEqual(result["timing_exclusions"][0]["reason"], "nonpassing_outcome")
+        self.assertIn("Excluded from timing comparison", render_comparison(result))
+
+    def test_membership_and_unstable_exclusion_reasons(self):
+        from embodied_agent.ci_comparison import compare_many
+
+        paths = self.baselines(failures=[1])
+        self.write(self.after, {"a": 30, "new": 1})
+        reasons = {
+            row["test"]: row["reason"]
+            for row in compare_many(paths, self.after)["timing_exclusions"]
+        }
+        self.assertEqual(
+            reasons, {"a": "unstable_baseline_outcomes", "new": "not_present_in_all_runs"}
+        )

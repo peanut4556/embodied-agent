@@ -652,6 +652,8 @@ embodied-agent/
 
 最新比较交付：[Markdown 与 JSON 导出](docs/core-ci.md#比较结果的-markdown-与-json-导出)，生成可直接审阅的差异摘要，保存完整结构化结果，拒绝覆盖已有导出目录。
 
+最新比较资格检查：[耗时排除原因](docs/core-ci.md#耗时比较资格与排除原因)，只比较各运行均通过的完整计时用例，明确列出结果变化、基线波动和缺失记录的排除原因。
+
 ## License
 
 Apache License 2.0。参见 [LICENSE](LICENSE)。

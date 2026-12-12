@@ -616,3 +616,15 @@ Markdown 同时支持单基线和多基线。顶部明确 Current test result �
 新增四项回归覆盖比较完成但当前失败的明确展示、超长列表和特殊字符、双文件内容一致及既有目录保留、无效输入不创建导出目录。
 
 本轮完整本地 CI 14 阶段通过，429 个唯一核心测试通过且零跳过；真实 CLI 导出完成，与上一轮相比新增 4 项、已有用例结果变化 0 项。两条构建路径各完成 32 阶段安装验收，内容比较及证据复核通过。报告位于 outputs/evaluations/comparison-export-review；云端仍待 push 后确认。
+
+## 耗时比较资格与排除原因
+
+单基线和多基线比较现在共享 timing_eligibility。只有在所有参与运行中均存在、基线结果一致、当前与基线都归并为 passed，并且所有运行均有顶层计时的用例才进入耗时双门槛计算。失败用例变慢、失败后恢复、稳定失败、跳过和 expectedFailure 等路径不再出现在 slower_tests 中，避免把执行路径变化混同于性能变化。
+
+输出新增 timing_eligible_count 和 timing_exclusions，后者保留 test、reason、baseline_outcomes、current_outcome。原因按优先级为 not_present_in_all_runs、unstable_baseline_outcomes、nonpassing_outcome、missing_top_level_timing；多种情况同时存在时只选首个原因。Markdown 新增 Excluded from timing comparison 分类，沿用最多 20 条和文本截断规则，完整信息仍保留在 JSON。
+
+排除只影响耗时列表，不删除 added、removed、outcome_changes 或基线波动记录。某个其他用例失败不自动排除所有通过用例，也不证明这些通过用例完全不受故障影响；该规则是必要的可比性筛选，不验证机器负载、环境或执行路径等价。没有耗时提示可能是没有符合资格的用例，不能解释为性能没有问题。
+
+新增四项回归覆盖当前失败导致增长、恢复与稳定失败、多基线当前失败及 Markdown 原因展示、基线波动与新增用例的分别归因。原有中位数、阈值、只读导出和报告校验继续保持。
+
+本轮完整本地 CI 14 阶段通过，433 个唯一核心测试通过且零跳过；真实前后报告比较中 429 项符合耗时比较资格，4 项新增用例以 not_present_in_all_runs 排除。两条构建路径各完成 32 阶段安装验收，内容比较及证据复核通过。结果位于 outputs/evaluations/local-ci-timing-eligibility-v1，比较报告在其 comparison 子目录；云端仍待 push 后确认。
