@@ -448,3 +448,24 @@ class ComparisonTests(unittest.TestCase):
         pairs = compare_many(paths, self.after)["membership_transitions"]
         self.assertEqual([p["recurring_failure_count"] for p in pairs], [0, 0, 1])
         self.assertTrue(all(not p["failure_evidence_changes"] for p in pairs))
+
+    def test_subtest_delta_preserves_multiplicity_and_category(self):
+        from embodied_agent.ci_comparison import render_comparison
+
+        self.write(self.before, {"p": 1}, failures=["p"])
+        base = json.loads(self.before.read_text())
+        event = {"parent_test": "p", "test": "case<x>", "traceback": "private stack"}
+        base["failures"] = [event] * 3
+        self.before.write_text(json.dumps(base))
+        base["failures"] = [event]
+        base["errors"] = [event]
+        self.after.write_text(json.dumps(base))
+        report = compare(self.before, self.after)
+        (change,) = report["membership_transitions"][0]["failure_evidence_changes"]
+        (removed,) = change["removed_events"]
+        (added,) = change["added_events"]
+        self.assertEqual((removed["category"], removed["count"]), ("failures", 2))
+        self.assertEqual((added["category"], added["count"]), ("errors", 1))
+        self.assertEqual(added["traceback_sha256"], removed["traceback_sha256"])
+        self.assertIn("case&lt;x&gt;", render_comparison(report))
+        self.assertNotIn("private stack", json.dumps(report))

@@ -5,6 +5,7 @@ import hashlib
 import html
 import json
 import math
+from collections import Counter
 from decimal import Decimal
 from itertools import pairwise
 from pathlib import Path
@@ -101,12 +102,16 @@ def membership_transitions(runs):
     return transitions
 
 
-def failure_evidence(report):
+def failure_events(report):
     events = {}
     for category in ("failures", "errors"):
         for event in report[category]:
             identity = event.get("parent_test", event["test"])
             events.setdefault(identity, []).append((category, event["test"], event["traceback"]))
+    return events
+
+
+def summarize_failure_events(events):
     return {
         identity: {
             "count": len(rows),
@@ -118,17 +123,49 @@ def failure_evidence(report):
     }
 
 
+def failure_evidence(report):
+    return summarize_failure_events(failure_events(report))
+
+
+def event_delta(counts):
+    return [
+        {
+            "category": category,
+            "test": test,
+            "traceback_sha256": hashlib.sha256(
+                trace.encode("utf-8", errors="surrogatepass")
+            ).hexdigest(),
+            "count": count,
+        }
+        for (category, test, trace), count in sorted(counts.items())
+    ]
+
+
 def run_transitions(reports, states):
     transitions = membership_transitions(states)
-    evidence = [failure_evidence(report) for report in reports]
-    for interval, (before, after) in zip(transitions, pairwise(evidence), strict=True):
+    events = [failure_events(report) for report in reports]
+    evidence = [summarize_failure_events(rows) for rows in events]
+    for interval, (before, after), (old_rows, new_rows) in zip(
+        transitions, pairwise(evidence), pairwise(events), strict=True
+    ):
         recurring = before.keys() & after.keys()
         interval["recurring_failure_count"] = len(recurring)
-        interval["failure_evidence_changes"] = [
-            {"test": identity, "before": before[identity], "after": after[identity]}
-            for identity in sorted(recurring)
-            if before[identity] != after[identity]
-        ]
+        changes = []
+        for identity in sorted(recurring):
+            if before[identity] == after[identity]:
+                continue
+            old = Counter(old_rows[identity])
+            new = Counter(new_rows[identity])
+            changes.append(
+                {
+                    "test": identity,
+                    "before": before[identity],
+                    "after": after[identity],
+                    "added_events": event_delta(new - old),
+                    "removed_events": event_delta(old - new),
+                }
+            )
+        interval["failure_evidence_changes"] = changes
     return transitions
 
 
@@ -487,9 +524,15 @@ def render_comparison(report):
                 f"| {pair['from_run']} | {pair['to_run']} | {pair['recurring_failure_count']} | {len(changes)} |"
             )
             for change in changes[: 20 - len(examples)]:
-                examples.append(
+                entry = [
                     f"- {pair['from_run']} → {pair['to_run']} · <code>{safe(change['test'])}</code> · events {change['before']['count']} → {change['after']['count']}"
-                )
+                ]
+                for field, label in (("added_events", "Added"), ("removed_events", "Removed")):
+                    for event in change.get(field, [])[:3]:
+                        entry.append(
+                            f"  - {label} ×{event['count']} {event['category']} <code>{safe(event['test'])}</code> · <code>{event['traceback_sha256'][:12]}</code>"
+                        )
+                examples.append("\n".join(entry))
         if examples:
             lines.extend(
                 [
