@@ -94,13 +94,19 @@ def module_timings(eligible, baselines, current, min_increase_s, min_ratio):
             "module": module,
             "eligible_tests": len(ids),
             "baseline_median_s": float(baseline),
+            "baseline_min_s": float(min(totals)),
+            "baseline_max_s": float(max(totals)),
+            "at_least_as_slow_baselines": [
+                i for i, total in enumerate(totals, 1) if total >= latest
+            ],
             "current_s": float(latest),
             "change_s": float(delta),
             "flagged": delta >= Decimal(str(min_increase_s))
             and latest >= baseline * Decimal(str(min_ratio)),
         }
         if not all(
-            math.isfinite(row[field]) for field in ("baseline_median_s", "current_s", "change_s")
+            math.isfinite(row[field])
+            for field in ("baseline_max_s", "baseline_median_s", "current_s", "change_s")
         ):
             raise ValueError("module timing total exceeds supported range")
         if row["flagged"]:
@@ -330,6 +336,13 @@ def render_comparison(report):
                 f"- <code>{safe(row['module'])}</code> ({row['eligible_tests']} cases), "
                 f"{row['baseline_median_s']:.6f} s → {row['current_s']:.6f} s"
             )
+            if "at_least_as_slow_baselines" in row:
+                matches = row["at_least_as_slow_baselines"]
+                runs = ", ".join(str(index) for index in matches) or "none"
+                lines.append(
+                    f"  - Observed baseline range {row['baseline_min_s']:.6f}–{row['baseline_max_s']:.6f} s. "
+                    f"Baseline runs as slow or slower ({len(matches)}): {runs}."
+                )
             for item in row.get("contributors", [])[:3]:
                 if item["change_s"] > 0:
                     lines.append(

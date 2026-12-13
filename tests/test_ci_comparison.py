@@ -236,6 +236,9 @@ class ComparisonTests(unittest.TestCase):
                     "module": "pkg.unit",
                     "eligible_tests": 2,
                     "reference_baselines": [1],
+                    "baseline_min_s": 0.04,
+                    "baseline_max_s": 0.04,
+                    "at_least_as_slow_baselines": [],
                     "contributors": [
                         {"test": i, "reference_s": 0.02, "current_s": 0.05, "change_s": 0.03}
                         for i in ids
@@ -280,3 +283,31 @@ class ComparisonTests(unittest.TestCase):
         row = module_timings(ids, baselines, dict(zip(ids, [10, 10], strict=True)), 0.05, 2)[0]
         self.assertEqual(row["reference_baselines"], [2])
         self.assertEqual([r["test"] for r in row["contributors"]], [ids[1], ids[0]])
+
+    def test_flagged_module_can_be_within_observed_range(self):
+        from embodied_agent.ci_comparison import compare_many, render_comparison
+
+        paths = self.baselines(times=(9, 1, 2))
+        self.write(self.after, {"a": 5})
+        result = compare_many(paths, self.after)
+        row = result["module_timings"][0]
+        self.assertTrue(row["flagged"])
+        self.assertEqual((row["baseline_min_s"], row["baseline_max_s"]), (1, 9))
+        self.assertEqual(row["at_least_as_slow_baselines"], [1])
+        self.assertIn("as slow or slower (1): 1", render_comparison(result))
+
+    def test_module_range_uses_paired_totals_and_includes_ties(self):
+        from embodied_agent.ci_comparison import module_timings
+
+        ids = ["m.C.a", "m.C.b"]
+        baselines = [
+            dict(zip(ids, times, strict=True)) for times in [(0.1, 0.2), (0.2, 0.1), (0.1, 0.1)]
+        ]
+        current = dict(zip(ids, [0.3, 0], strict=True))
+        row = module_timings(ids, baselines, current, 0.05, 2)[0]
+        self.assertEqual(row["baseline_max_s"], 0.3)
+        self.assertEqual(row["at_least_as_slow_baselines"], [1, 2])
+        current[ids[0]] = 0.31
+        self.assertEqual(
+            module_timings(ids, baselines, current, 0.05, 2)[0]["at_least_as_slow_baselines"], []
+        )
