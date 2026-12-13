@@ -311,3 +311,40 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(
             module_timings(ids, baselines, current, 0.05, 2)[0]["at_least_as_slow_baselines"], []
         )
+
+    def test_coverage_includes_modules_without_any_comparable_tests(self):
+        from embodied_agent.ci_comparison import render_comparison
+
+        self.write(self.before, {"pkg.m.C.ok": 1, "pkg.m.C.fail": 1, "old.C.only": 2})
+        self.write(
+            self.after,
+            {"pkg.m.C.ok": 2, "pkg.m.C.fail": 3, "new.C.only": 4},
+            failures=["pkg.m.C.fail"],
+        )
+        result = compare(self.before, self.after)
+        rows = {row["module"]: row for row in result["module_coverage"]}
+        self.assertEqual(rows["pkg.m"]["eligible"], 1)
+        self.assertEqual(rows["pkg.m"]["reasons"], {"nonpassing_outcome": 1})
+        for name in ("old", "new"):
+            self.assertEqual(rows[name]["eligible"], 0)
+            self.assertEqual(rows[name]["reasons"], {"not_present_in_all_runs": 1})
+        self.assertIn("1 of 4 observed identities", render_comparison(result))
+
+    def test_multibaseline_coverage_partitions_each_identity_once(self):
+        from embodied_agent.ci_comparison import compare_many
+
+        paths = self.baselines(failures=[1])
+        self.write(self.after, {"a": 30, "new": 2})
+        result = compare_many(paths, self.after)
+        self.assertEqual(
+            result["module_coverage"],
+            [
+                {
+                    "module": "(unclassified)",
+                    "eligible": 0,
+                    "excluded": 2,
+                    "reasons": {"unstable_baseline_outcomes": 1, "not_present_in_all_runs": 1},
+                }
+            ],
+        )
+        self.assertFalse(result["module_timings"])

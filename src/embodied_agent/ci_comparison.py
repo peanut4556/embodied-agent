@@ -78,12 +78,34 @@ def timing_eligibility(histories, current, timing_maps, current_times):
     return eligible, excluded
 
 
+def module_name(identity):
+    parts = identity.rsplit(".", 2)
+    return parts[0] if len(parts) == 3 else "(unclassified)"
+
+
+def module_coverage(eligible, excluded):
+    groups = {}
+
+    def group(identity):
+        name = module_name(identity)
+        return groups.setdefault(
+            name, {"module": name, "eligible": 0, "excluded": 0, "reasons": {}}
+        )
+
+    for identity in eligible:
+        group(identity)["eligible"] += 1
+    for entry in excluded:
+        row = group(entry["test"])
+        row["excluded"] += 1
+        reason = entry["reason"]
+        row["reasons"][reason] = row["reasons"].get(reason, 0) + 1
+    return sorted(groups.values(), key=lambda row: (-row["excluded"], row["module"]))
+
+
 def module_timings(eligible, baselines, current, min_increase_s, min_ratio):
     groups = {}
     for identity in eligible:
-        parts = identity.rsplit(".", 2)
-        module = parts[0] if len(parts) == 3 else "(unclassified)"
-        groups.setdefault(module, []).append(identity)
+        groups.setdefault(module_name(identity), []).append(identity)
     rows = []
     for module, ids in groups.items():
         totals = [sum(Decimal(str(times[i])) for i in ids) for times in baselines]
@@ -184,6 +206,7 @@ def compare(baseline, current, *, min_increase_s=0.05, min_ratio=2.0):
         ),
         "timing_eligible_count": len(eligible),
         "timing_exclusions": excluded,
+        "module_coverage": module_coverage(eligible, excluded),
         "thresholds": {"min_increase_s": min_increase_s, "min_ratio": min_ratio},
         "timing_scope": "Single-run observations; not a statistical performance regression verdict.",
     }
@@ -259,6 +282,7 @@ def compare_many(baselines, current, *, min_increase_s=0.05, min_ratio=2.0):
         ),
         "timing_eligible_count": len(eligible),
         "timing_exclusions": excluded,
+        "module_coverage": module_coverage(eligible, excluded),
         "thresholds": {"min_increase_s": min_increase_s, "min_ratio": min_ratio},
         "timing_scope": "Median of supplied runs; no environment equivalence or statistical regression claim.",
     }
@@ -320,6 +344,36 @@ def render_comparison(report):
             lines.append(
                 f"Only the first 20 of {len(entries)} entries are shown; see comparison.json."
             )
+    coverage = report.get("module_coverage", [])
+    if coverage:
+        eligible_count = sum(row["eligible"] for row in coverage)
+        excluded_count = sum(row["excluded"] for row in coverage)
+        lines.extend(
+            [
+                "",
+                "## Timing comparison coverage",
+                "",
+                f"{eligible_count} of {eligible_count + excluded_count} observed identities eligible across {len(coverage)} modules.",
+            ]
+        )
+        partial = [row for row in coverage if row["excluded"]]
+        if partial:
+            lines.extend(
+                [
+                    "",
+                    f"Showing {min(20, len(partial))} of {len(partial)} modules with exclusions.",
+                    "",
+                    "| Module | Eligible | Excluded | Reasons |",
+                    "| --- | ---: | ---: | --- |",
+                ]
+            )
+            for row in partial[:20]:
+                reasons = ", ".join(
+                    f"{key} ({value})" for key, value in sorted(row["reasons"].items())
+                )
+                lines.append(
+                    f"| <code>{safe(row['module'])}</code> | {row['eligible']} | {row['excluded']} | {safe(reasons)} |"
+                )
     flagged = [row for row in report.get("module_timings", []) if row["flagged"]]
     if flagged:
         lines.extend(
