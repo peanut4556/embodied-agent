@@ -235,6 +235,11 @@ class ComparisonTests(unittest.TestCase):
                 {
                     "module": "pkg.unit",
                     "eligible_tests": 2,
+                    "reference_baselines": [1],
+                    "contributors": [
+                        {"test": i, "reference_s": 0.02, "current_s": 0.05, "change_s": 0.03}
+                        for i in ids
+                    ],
                     "baseline_median_s": 0.04,
                     "current_s": 0.1,
                     "change_s": 0.06,
@@ -254,3 +259,24 @@ class ComparisonTests(unittest.TestCase):
         row = compare_many(paths, self.after)["module_timings"][0]
         self.assertEqual(row["baseline_median_s"], 11)
         self.assertFalse(row["flagged"])
+
+    def test_even_baseline_attribution_reconciles_with_offsetting_speedup(self):
+        from embodied_agent.ci_comparison import module_timings
+
+        ids = ["m.C.slower", "m.C.faster"]
+        baselines = [
+            dict(zip(ids, pair, strict=True)) for pair in [(100, 100), (1, 9), (8, 12), (1, 1)]
+        ]
+        row = module_timings(ids, baselines, dict(zip(ids, [40, 1], strict=True)), 0.05, 2)[0]
+        self.assertEqual(row["reference_baselines"], [2, 3])
+        self.assertEqual([r["change_s"] for r in row["contributors"]], [35.5, -9.5])
+        self.assertEqual(sum(r["change_s"] for r in row["contributors"]), row["change_s"])
+
+    def test_tied_module_totals_select_reference_by_input_order(self):
+        from embodied_agent.ci_comparison import module_timings
+
+        ids = ["m.C.a", "m.C.b"]
+        baselines = [dict(zip(ids, pair, strict=True)) for pair in [(1, 9), (7, 3), (5, 5)]]
+        row = module_timings(ids, baselines, dict(zip(ids, [10, 10], strict=True)), 0.05, 2)[0]
+        self.assertEqual(row["reference_baselines"], [2])
+        self.assertEqual([r["test"] for r in row["contributors"]], [ids[1], ids[0]])

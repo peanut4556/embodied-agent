@@ -103,6 +103,28 @@ def module_timings(eligible, baselines, current, min_increase_s, min_ratio):
             math.isfinite(row[field]) for field in ("baseline_median_s", "current_s", "change_s")
         ):
             raise ValueError("module timing total exceeds supported range")
+        if row["flagged"]:
+            # Use the same middle run(s) that yielded the module median.
+            order = sorted(range(len(totals)), key=totals.__getitem__)
+            middle = order[(len(order) - 1) // 2 : len(order) // 2 + 1]
+            row["reference_baselines"] = [index + 1 for index in middle]
+            contributors = []
+            for identity in ids:
+                reference = sum(Decimal(str(baselines[index][identity])) for index in middle) / len(
+                    middle
+                )
+                observed = Decimal(str(current[identity]))
+                contributors.append(
+                    {
+                        "test": identity,
+                        "reference_s": float(reference),
+                        "current_s": float(observed),
+                        "change_s": float(observed - reference),
+                    }
+                )
+            row["contributors"] = sorted(
+                contributors, key=lambda item: (-item["change_s"], item["test"])
+            )
         rows.append(row)
     return sorted(rows, key=lambda row: (-row["change_s"], row["module"]))
 
@@ -308,6 +330,11 @@ def render_comparison(report):
                 f"- <code>{safe(row['module'])}</code> ({row['eligible_tests']} cases), "
                 f"{row['baseline_median_s']:.6f} s → {row['current_s']:.6f} s"
             )
+            for item in row.get("contributors", [])[:3]:
+                if item["change_s"] > 0:
+                    lines.append(
+                        f"  - <code>{safe(item['test'])}</code> (+{item['change_s']:.6f} s)"
+                    )
     if "policy_before" in report:
         lines.extend(
             [
