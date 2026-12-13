@@ -408,3 +408,43 @@ class ComparisonTests(unittest.TestCase):
         result = compare(self.before, self.after)
         self.assertEqual(len(result["membership_transitions"][0]["outcome_changes"]), 23)
         self.assertIn("Showing 20 of 23 changes", render_comparison(result))
+
+    def test_repeated_failure_detects_trace_change_without_outcome_change(self):
+        from embodied_agent.ci_comparison import render_comparison
+
+        self.write(self.before, {"a": 1}, failures=["a"])
+        data = json.loads(self.before.read_text())
+        data["failures"][0]["traceback"] = "different assertion"
+        self.after.write_text(json.dumps(data))
+        result = compare(self.before, self.after)
+        (pair,) = result["membership_transitions"]
+        self.assertEqual(pair["outcome_changes"], [])
+        self.assertEqual(pair["recurring_failure_count"], 1)
+        (change,) = pair["failure_evidence_changes"]
+        self.assertEqual(change["test"], "a")
+        self.assertNotEqual(change["before"]["sha256"], change["after"]["sha256"])
+        self.assertIn("Repeated failures", render_comparison(result))
+        self.assertNotIn("different assertion", json.dumps(result))
+
+    def test_failure_fingerprint_ignores_order_but_preserves_duplicate_events(self):
+        from embodied_agent.ci_comparison import failure_evidence
+
+        rows = [
+            {"parent_test": "parent", "test": test, "traceback": "assertion"}
+            for test in ("sub1", "sub2")
+        ]
+
+        def evidence(entries):
+            return failure_evidence({"failures": entries, "errors": []})["parent"]
+
+        self.assertEqual(evidence(rows), evidence(rows[::-1]))
+        self.assertNotEqual(evidence(rows), evidence(rows + rows[:1]))
+
+    def test_failure_gap_is_not_a_repeated_failure(self):
+        from embodied_agent.ci_comparison import compare_many
+
+        paths = self.baselines(failures=[0, 2])
+        self.write(self.after, {"a": 32}, failures=["a"])
+        pairs = compare_many(paths, self.after)["membership_transitions"]
+        self.assertEqual([p["recurring_failure_count"] for p in pairs], [0, 0, 1])
+        self.assertTrue(all(not p["failure_evidence_changes"] for p in pairs))

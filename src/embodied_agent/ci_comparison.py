@@ -101,6 +101,37 @@ def membership_transitions(runs):
     return transitions
 
 
+def failure_evidence(report):
+    events = {}
+    for category in ("failures", "errors"):
+        for event in report[category]:
+            identity = event.get("parent_test", event["test"])
+            events.setdefault(identity, []).append((category, event["test"], event["traceback"]))
+    return {
+        identity: {
+            "count": len(rows),
+            "sha256": hashlib.sha256(
+                json.dumps(sorted(rows), separators=(",", ":")).encode()
+            ).hexdigest(),
+        }
+        for identity, rows in events.items()
+    }
+
+
+def run_transitions(reports, states):
+    transitions = membership_transitions(states)
+    evidence = [failure_evidence(report) for report in reports]
+    for interval, (before, after) in zip(transitions, pairwise(evidence), strict=True):
+        recurring = before.keys() & after.keys()
+        interval["recurring_failure_count"] = len(recurring)
+        interval["failure_evidence_changes"] = [
+            {"test": identity, "before": before[identity], "after": after[identity]}
+            for identity in sorted(recurring)
+            if before[identity] != after[identity]
+        ]
+    return transitions
+
+
 def module_name(identity):
     parts = identity.rsplit(".", 2)
     return parts[0] if len(parts) == 3 else "(unclassified)"
@@ -230,7 +261,7 @@ def compare(baseline, current, *, min_increase_s=0.05, min_ratio=2.0):
         "timing_eligible_count": len(eligible),
         "timing_exclusions": excluded,
         "module_coverage": module_coverage(eligible, excluded),
-        "membership_transitions": membership_transitions([before, after]),
+        "membership_transitions": run_transitions([old, new], [before, after]),
         "thresholds": {"min_increase_s": min_increase_s, "min_ratio": min_ratio},
         "timing_scope": "Single-run observations; not a statistical performance regression verdict.",
     }
@@ -304,7 +335,9 @@ def compare_many(baselines, current, *, min_increase_s=0.05, min_ratio=2.0):
         ),
         "timing_eligible_count": len(eligible),
         "timing_exclusions": excluded,
-        "membership_transitions": membership_transitions([*histories, after]),
+        "membership_transitions": run_transitions(
+            [*(report for report, _ in loaded), new], [*histories, after]
+        ),
         "module_coverage": module_coverage(eligible, excluded),
         "thresholds": {"min_increase_s": min_increase_s, "min_ratio": min_ratio},
         "timing_scope": "Median of supplied runs; no environment equivalence or statistical regression claim.",
@@ -436,6 +469,36 @@ def render_comparison(report):
                 lines.append(
                     f"| <code>{safe(item['test'])}</code> | {', '.join(present) or 'none'} | {safe(current_state)} |"
                 )
+    recurring = [pair for pair in transitions if pair.get("recurring_failure_count")]
+    if recurring:
+        lines.extend(
+            [
+                "",
+                "## Repeated failures",
+                "",
+                "| From | To | Failed in both | Changed evidence |",
+                "| --- | --- | ---: | ---: |",
+            ]
+        )
+        examples = []
+        for pair in recurring:
+            changes = pair["failure_evidence_changes"]
+            lines.append(
+                f"| {pair['from_run']} | {pair['to_run']} | {pair['recurring_failure_count']} | {len(changes)} |"
+            )
+            for change in changes[: 20 - len(examples)]:
+                examples.append(
+                    f"- {pair['from_run']} → {pair['to_run']} · <code>{safe(change['test'])}</code> · events {change['before']['count']} → {change['after']['count']}"
+                )
+        if examples:
+            lines.extend(
+                [
+                    "",
+                    "First 20 changed entries at most. Full fingerprints are in comparison.json.",
+                    "",
+                    *examples,
+                ]
+            )
     coverage = report.get("module_coverage", [])
     if coverage:
         eligible_count = sum(row["eligible"] for row in coverage)
