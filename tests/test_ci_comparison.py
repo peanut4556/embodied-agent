@@ -348,3 +348,29 @@ class ComparisonTests(unittest.TestCase):
             ],
         )
         self.assertFalse(result["module_timings"])
+
+    def test_membership_gap_and_reappearance_in_input_order(self):
+        from embodied_agent.ci_comparison import compare_many, render_comparison
+
+        paths = self.baselines()
+        for i, path in enumerate(paths):
+            times = {"always": i + 1}
+            if i != 1:
+                times["sometimes"] = 1
+            self.write(path, times)
+        self.write(self.after, {"always": 4, "new": 1})
+        result = compare_many(paths, self.after)
+        pairs = result["membership_transitions"]
+        self.assertEqual(
+            [(p["appeared"], p["disappeared"]) for p in pairs],
+            [([], ["sometimes"]), (["sometimes"], []), (["new"], ["sometimes"])],
+        )
+        self.assertEqual(pairs[-1]["to_run"], "current")
+        self.assertIn("| B1, B3 | absent |", render_comparison(result))
+        self.assertNotIn("sometimes", result["removed"])
+
+    def test_failed_but_present_is_not_a_membership_change(self):
+        self.write(self.before, {"a": 1})
+        self.write(self.after, {"a": 2}, failures=["a"])
+        (pair,) = compare(self.before, self.after)["membership_transitions"]
+        self.assertEqual((pair["appeared"], pair["disappeared"]), ([], []))

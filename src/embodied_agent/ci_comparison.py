@@ -6,6 +6,7 @@ import html
 import json
 import math
 from decimal import Decimal
+from itertools import pairwise
 from pathlib import Path
 from statistics import median
 
@@ -76,6 +77,22 @@ def timing_eligibility(histories, current, timing_maps, current_times):
         else:
             eligible.append(identity)
     return eligible, excluded
+
+
+def membership_transitions(runs):
+    transitions = []
+    for index, (previous, following) in enumerate(pairwise(runs), 1):
+        added = sorted(following.keys() - previous.keys())
+        removed = sorted(previous.keys() - following.keys())
+        transitions.append(
+            {
+                "from_run": f"B{index}",
+                "to_run": "current" if index == len(runs) - 1 else f"B{index + 1}",
+                "appeared": added,
+                "disappeared": removed,
+            }
+        )
+    return transitions
 
 
 def module_name(identity):
@@ -207,6 +224,7 @@ def compare(baseline, current, *, min_increase_s=0.05, min_ratio=2.0):
         "timing_eligible_count": len(eligible),
         "timing_exclusions": excluded,
         "module_coverage": module_coverage(eligible, excluded),
+        "membership_transitions": membership_transitions([before, after]),
         "thresholds": {"min_increase_s": min_increase_s, "min_ratio": min_ratio},
         "timing_scope": "Single-run observations; not a statistical performance regression verdict.",
     }
@@ -229,13 +247,11 @@ def compare_many(baselines, current, *, min_increase_s=0.05, min_ratio=2.0):
     common = set.intersection(*(set(row) for row in histories))
     unstable = []
     changes = []
-    stable = set()
     for identity in sorted(common):
         states = sorted({row[identity] for row in histories})
         if len(states) != 1:
             unstable.append({"test": identity, "baseline_outcomes": states})
         else:
-            stable.add(identity)
             if identity in after and after[identity] != states[0]:
                 changes.append({"test": identity, "before": states[0], "after": after[identity]})
     timing_maps = [
@@ -282,6 +298,7 @@ def compare_many(baselines, current, *, min_increase_s=0.05, min_ratio=2.0):
         ),
         "timing_eligible_count": len(eligible),
         "timing_exclusions": excluded,
+        "membership_transitions": membership_transitions([*histories, after]),
         "module_coverage": module_coverage(eligible, excluded),
         "thresholds": {"min_increase_s": min_increase_s, "min_ratio": min_ratio},
         "timing_scope": "Median of supplied runs; no environment equivalence or statistical regression claim.",
@@ -344,6 +361,46 @@ def render_comparison(report):
             lines.append(
                 f"Only the first 20 of {len(entries)} entries are shown; see comparison.json."
             )
+    transitions = report.get("membership_transitions", [])
+    if transitions:
+        lines.extend(
+            [
+                "",
+                "## Test membership by run",
+                "",
+                "Baseline numbers follow input order.",
+                "",
+                "| From | To | Appeared | Disappeared |",
+                "| --- | --- | ---: | ---: |",
+            ]
+        )
+        for pair in transitions:
+            lines.append(
+                f"| {pair['from_run']} | {pair['to_run']} | {len(pair['appeared'])} | {len(pair['disappeared'])} |"
+            )
+        varying = [
+            row for row in report["timing_exclusions"] if row["reason"] == "not_present_in_all_runs"
+        ]
+        if varying:
+            lines.extend(
+                [
+                    "",
+                    f"Showing {min(len(varying), 20)} of {len(varying)} identities with membership changes.",
+                    "",
+                    "| Identity | Present in baselines | Current |",
+                    "| --- | --- | --- |",
+                ]
+            )
+            for item in varying[:20]:
+                present = [
+                    f"B{i}"
+                    for i, state in enumerate(item["baseline_outcomes"], 1)
+                    if state is not None
+                ]
+                current_state = item["current_outcome"] or "absent"
+                lines.append(
+                    f"| <code>{safe(item['test'])}</code> | {', '.join(present) or 'none'} | {safe(current_state)} |"
+                )
     coverage = report.get("module_coverage", [])
     if coverage:
         eligible_count = sum(row["eligible"] for row in coverage)
