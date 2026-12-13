@@ -84,10 +84,16 @@ def membership_transitions(runs):
     for index, (previous, following) in enumerate(pairwise(runs), 1):
         added = sorted(following.keys() - previous.keys())
         removed = sorted(previous.keys() - following.keys())
+        changes = [
+            {"test": identity, "before": previous[identity], "after": following[identity]}
+            for identity in sorted(previous.keys() & following.keys())
+            if previous[identity] != following[identity]
+        ]
         transitions.append(
             {
                 "from_run": f"B{index}",
                 "to_run": "current" if index == len(runs) - 1 else f"B{index + 1}",
+                "outcome_changes": changes,
                 "appeared": added,
                 "disappeared": removed,
             }
@@ -378,6 +384,35 @@ def render_comparison(report):
             lines.append(
                 f"| {pair['from_run']} | {pair['to_run']} | {len(pair['appeared'])} | {len(pair['disappeared'])} |"
             )
+        if all("outcome_changes" in pair for pair in transitions):
+            lines.extend(
+                [
+                    "",
+                    "## Outcome changes by run",
+                    "",
+                    "| From | To | Changed outcomes |",
+                    "| --- | --- | ---: |",
+                ]
+            )
+            examples = []
+            total = 0
+            for pair in transitions:
+                changes = pair["outcome_changes"]
+                total += len(changes)
+                lines.append(f"| {pair['from_run']} | {pair['to_run']} | {len(changes)} |")
+                for change in changes[: 20 - len(examples)]:
+                    examples.append(
+                        f"- {pair['from_run']} → {pair['to_run']} · <code>{safe(change['test'])}</code> · {change['before']} → {change['after']}"
+                    )
+            if examples:
+                lines.extend(
+                    [
+                        "",
+                        f"Showing {len(examples)} of {total} changes in input order.",
+                        "",
+                        *examples,
+                    ]
+                )
         varying = [
             row for row in report["timing_exclusions"] if row["reason"] == "not_present_in_all_runs"
         ]

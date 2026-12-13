@@ -374,3 +374,37 @@ class ComparisonTests(unittest.TestCase):
         self.write(self.after, {"a": 2}, failures=["a"])
         (pair,) = compare(self.before, self.after)["membership_transitions"]
         self.assertEqual((pair["appeared"], pair["disappeared"]), ([], []))
+
+    def test_outcome_history_preserves_failure_recovery_and_recurrence(self):
+        from embodied_agent.ci_comparison import compare_many, render_comparison
+
+        paths = self.baselines(failures=[1])
+        self.write(self.after, {"a": 30}, failures=["a"])
+        result = compare_many(paths, self.after)
+        self.assertEqual(result["outcome_changes"], [])
+        changes = [pair["outcome_changes"] for pair in result["membership_transitions"]]
+        self.assertEqual(
+            [(r[0]["before"], r[0]["after"]) for r in changes],
+            [("passed", "failure"), ("failure", "passed"), ("passed", "failure")],
+        )
+        self.assertIn("Showing 3 of 3 changes", render_comparison(result))
+
+    def test_scope_gap_does_not_create_outcome_transition(self):
+        from embodied_agent.ci_comparison import membership_transitions
+
+        runs = [{"case": "failure"}, {}, {"case": "passed"}, {"case": "skipped"}]
+        pairs = membership_transitions(runs)
+        self.assertEqual(
+            [p["outcome_changes"] for p in pairs],
+            [[], [], [{"test": "case", "before": "passed", "after": "skipped"}]],
+        )
+
+    def test_history_preview_is_bounded_across_runs(self):
+        from embodied_agent.ci_comparison import render_comparison
+
+        ids = {f"m.C.t{i}": 1 for i in range(23)}
+        self.write(self.before, ids)
+        self.write(self.after, ids, failures=list(ids))
+        result = compare(self.before, self.after)
+        self.assertEqual(len(result["membership_transitions"][0]["outcome_changes"]), 23)
+        self.assertIn("Showing 20 of 23 changes", render_comparison(result))
