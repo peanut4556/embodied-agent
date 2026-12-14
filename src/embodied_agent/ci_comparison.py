@@ -160,6 +160,37 @@ def skip_delta(counts):
     ]
 
 
+def current_skip_streaks(skips):
+    histories = []
+    for records in skips:
+        grouped = {}
+        for (parent, test, reason), count in records.items():
+            grouped.setdefault((parent, test), {})[reason] = count
+        histories.append(grouped)
+
+    streaks = []
+    current = len(histories) - 1
+    for identity, reasons in histories[current].items():
+        start = current
+        reason_changes = 0
+        while start > 0 and identity in histories[start - 1]:
+            reason_changes += (
+                histories[start - 1][identity].keys() != histories[start][identity].keys()
+            )
+            start -= 1
+        streaks.append(
+            {
+                "parent_test": identity[0],
+                "test": identity[1],
+                "observed_runs": current - start + 1,
+                "first_run": "current" if start == current else f"B{start + 1}",
+                "reason_changes": reason_changes,
+                "current_reasons": dict(sorted(reasons.items())),
+            }
+        )
+    return sorted(streaks, key=lambda row: (-row["observed_runs"], row["parent_test"], row["test"]))
+
+
 def run_history(reports, states):
     transitions = membership_transitions(states)
     skips = [skip_records(report) for report in reports]
@@ -234,6 +265,7 @@ def run_history(reports, states):
         "membership_transitions": transitions,
         "current_failure_streaks": active,
         "current_recoveries": recovered,
+        "current_skip_streaks": current_skip_streaks(skips),
         "current_relapses": sorted(relapses, key=lambda row: row["test"]),
     }
 
@@ -660,6 +692,26 @@ def render_comparison(report):
                         *excerpt,
                     ]
                 )
+    skipped = report.get("current_skip_streaks", [])
+    if skipped:
+        lines.extend(
+            [
+                "",
+                "## Currently skipped tests",
+                "",
+                f"Showing {min(20, len(skipped))} of {len(skipped)} identities, longest observed streak first.",
+                "",
+                "| Parent | Test | First observed | Runs | Reason changes | Current reasons (count) |",
+                "| --- | --- | --- | ---: | ---: | --- |",
+            ]
+        )
+        for row in skipped[:20]:
+            reasons = ", ".join(
+                f"{reason} ({count})" for reason, count in row["current_reasons"].items()
+            )
+            lines.append(
+                f"| <code>{safe(row['parent_test'])}</code> | <code>{safe(row['test'])}</code> | {row['first_run']} | {row['observed_runs']} | {row['reason_changes']} | <code>{safe(reasons)}</code> |"
+            )
     skip_examples = []
     skip_counts = []
     for pair in transitions:

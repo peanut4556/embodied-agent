@@ -629,3 +629,46 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(changes[0]["added"][0]["parent_test"], "a")
         self.assertEqual(changes[0]["added"], changes[1]["removed"])
         self.assertEqual(changes[2], {"added": [], "removed": []})
+
+    def test_skip_streak_counts_reason_changes_but_not_multiplicity(self):
+        from embodied_agent.ci_comparison import compare_many, render_comparison
+
+        paths = self.baselines()
+        self.write(self.after, {"a": 4})
+        for path, reasons in zip(
+            [*paths, self.after], [["x"], ["x", "x"], ["x", "y"], ["y"]], strict=True
+        ):
+            data = json.loads(path.read_text())
+            data.update(
+                skipped=[
+                    {"parent_test": "a", "test": "a (case=1)", "reason": reason}
+                    for reason in reasons
+                ],
+                policy={"max_skips": 2, "issues": []},
+            )
+            path.write_text(json.dumps(data))
+        result = compare_many(paths, self.after)
+        (row,) = result["current_skip_streaks"]
+        self.assertEqual(
+            (row["first_run"], row["observed_runs"], row["reason_changes"]), ("B1", 4, 2)
+        )
+        self.assertEqual(row["current_reasons"], {"y": 1})
+        self.assertIn("Currently skipped tests", render_comparison(result))
+
+    def test_skip_gap_and_different_parent_break_streak(self):
+        from embodied_agent.ci_comparison import current_skip_streaks, skip_records
+
+        def records(*parents):
+            return skip_records(
+                {
+                    "skipped": [
+                        {"parent_test": p, "test": "sub", "reason": "optional"} for p in parents
+                    ]
+                }
+            )
+
+        result = current_skip_streaks([records("a"), records(), records("b"), records("a", "b")])
+        self.assertEqual(
+            [(r["parent_test"], r["first_run"], r["observed_runs"]) for r in result],
+            [("b", "B3", 2), ("a", "current", 1)],
+        )
