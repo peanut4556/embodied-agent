@@ -146,8 +146,28 @@ def changed_events(previous, current):
     return {"added_events": event_delta(new - old), "removed_events": event_delta(old - new)}
 
 
+def skip_records(report):
+    return Counter(
+        (row.get("parent_test", row["test"]), row["test"], row["reason"])
+        for row in report["skipped"]
+    )
+
+
+def skip_delta(counts):
+    return [
+        {"parent_test": parent, "test": test, "reason": reason, "count": count}
+        for (parent, test, reason), count in sorted(counts.items())
+    ]
+
+
 def run_history(reports, states):
     transitions = membership_transitions(states)
+    skips = [skip_records(report) for report in reports]
+    for interval, (previous, following) in zip(transitions, pairwise(skips), strict=True):
+        interval["skip_changes"] = {
+            "added": skip_delta(following - previous),
+            "removed": skip_delta(previous - following),
+        }
     events = [failure_events(report) for report in reports]
     evidence = [summarize_failure_events(rows) for rows in events]
     for interval, (before, after), (old_rows, new_rows) in zip(
@@ -640,6 +660,38 @@ def render_comparison(report):
                         *excerpt,
                     ]
                 )
+    skip_examples = []
+    skip_counts = []
+    for pair in transitions:
+        changes = pair.get("skip_changes", {})
+        counts = {
+            key: sum(item["count"] for item in changes.get(key, [])) for key in ("added", "removed")
+        }
+        if not any(counts.values()):
+            continue
+        skip_counts.append(
+            f"| {pair['from_run']} | {pair['to_run']} | {counts['added']} | {counts['removed']} |"
+        )
+        for key in counts:
+            for item in changes[key][: 20 - len(skip_examples)]:
+                skip_examples.append(
+                    f"- {pair['from_run']} → {pair['to_run']} · {key} ×{item['count']} · <code>{safe(item['test'])}</code> · <code>{safe(item['reason'])}</code>"
+                )
+    if skip_counts:
+        lines.extend(
+            [
+                "",
+                "## Skip record changes",
+                "",
+                "| From | To | Added events | Removed events |",
+                "| --- | --- | ---: | ---: |",
+                *skip_counts,
+                "",
+                "Up to 20 changed records in input order.",
+                "",
+                *skip_examples,
+            ]
+        )
     recurring = [pair for pair in transitions if pair.get("recurring_failure_count")]
     if recurring:
         lines.extend(

@@ -590,3 +590,42 @@ class ComparisonTests(unittest.TestCase):
         self.assertNotEqual(added["traceback_sha256"], removed["traceback_sha256"])
         self.assertIn("Removed ×2 failures <code>sub&lt;x&gt;</code>", render_comparison(result))
         self.assertNotIn("changed text", json.dumps(result))
+
+    def test_skip_reason_change_with_both_reports_passing(self):
+        from embodied_agent.ci_comparison import render_comparison
+
+        self.write(self.before, {"parent": 1})
+        data = json.loads(self.before.read_text())
+        data["policy"]["max_skips"] = 3
+        old = {"parent_test": "parent", "test": "parent (item=1)", "reason": "old reason"}
+        new = dict(old, reason="<new>")
+        data["skipped"] = [old, old, new]
+        self.before.write_text(json.dumps(data))
+        data["skipped"] = [new, new, old]
+        self.after.write_text(json.dumps(data))
+        report = compare(self.before, self.after)
+        self.assertTrue(report["current_successful"] and report["baseline_successful"])
+        (pair,) = report["membership_transitions"]
+        self.assertEqual(pair["outcome_changes"], [])
+        self.assertEqual(
+            pair["skip_changes"], {"added": [dict(new, count=1)], "removed": [dict(old, count=1)]}
+        )
+        self.assertIn("&lt;new&gt;", render_comparison(report))
+
+    def test_skip_history_follows_input_order_and_handles_legacy_ids(self):
+        from embodied_agent.ci_comparison import compare_many
+
+        paths = self.baselines()
+        data = json.loads(paths[1].read_text())
+        data.update(
+            skipped=[{"test": "a", "reason": "optional dependency"}],
+            policy={"max_skips": 1, "issues": []},
+        )
+        paths[1].write_text(json.dumps(data))
+        self.write(self.after, {"a": 30})
+        changes = [
+            row["skip_changes"] for row in compare_many(paths, self.after)["membership_transitions"]
+        ]
+        self.assertEqual(changes[0]["added"][0]["parent_test"], "a")
+        self.assertEqual(changes[0]["added"], changes[1]["removed"])
+        self.assertEqual(changes[2], {"added": [], "removed": []})
