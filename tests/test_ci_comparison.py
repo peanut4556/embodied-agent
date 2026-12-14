@@ -780,6 +780,64 @@ class ComparisonTests(unittest.TestCase):
         self.assertIn("Showing 20 of 21 ended streaks", rendered)
         self.assertIn("no_matching_event (21)", rendered)
 
+    def test_active_skip_preserves_all_observed_outcomes_and_sibling_isolation(self):
+        from embodied_agent.ci_comparison import render_comparison
+        from scripts.run_core_ci import run_suite
+
+        class Cases(unittest.TestCase):
+            def test_parts(self):
+                for action in actions:
+                    with self.subTest(part="mixed"):
+                        if action == "fail":
+                            self.fail("fixture")
+                        if action == "error":
+                            raise RuntimeError("fixture")
+                        if action != "pass":
+                            self.skipTest(action)
+                with self.subTest(part="optional"):
+                    self.skipTest("optional")
+
+        for name, actions in (
+            ("before", ["waiting"]),
+            ("after", ["waiting", "waiting", "offline", "pass", "fail", "error"]),
+        ):
+            with contextlib.redirect_stderr(io.StringIO()):
+                run_suite(unittest.TestSuite([Cases("test_parts")]), self.root / name, max_skips=4)
+        result = compare(self.root / "before/tests.json", self.root / "after/tests.json")
+        mixed, sibling = result["current_skip_streaks"]
+        self.assertEqual(mixed["current_reasons"], {"waiting": 2, "offline": 1})
+        self.assertEqual(mixed["observed_runs"], 2)
+        self.assertEqual(mixed["current_evidence"], "skip+success+failure+error")
+        self.assertEqual(sibling["current_evidence"], "skip")
+        self.assertEqual(sibling["current_parent_outcome"], "error")
+        self.assertFalse(result["ended_skip_streaks"])
+        rendered = render_comparison(result)
+        self.assertIn("3 / 1 / 1 / 1 | error", rendered)
+        self.assertIn("1 / 0 / 0 / 0 | error", rendered)
+
+    def test_active_summary_includes_mixed_outcome_outside_preview_on_legacy_input(self):
+        from embodied_agent.ci_comparison import render_comparison
+
+        self.write(self.before, {"p": 1})
+        self.write(self.after, {"p": 1}, failures=["child20"])
+        data = json.loads(self.after.read_text())
+        data["failures"][0]["parent_test"] = "p"
+        data.update(
+            policy={"max_skips": 21, "issues": []},
+            skipped=[
+                {"parent_test": "p", "test": f"child{i:02}", "reason": "optional"}
+                for i in range(21)
+            ],
+        )
+        self.after.write_text(json.dumps(data))
+        result = compare(self.before, self.after)
+        last = result["current_skip_streaks"][-1]
+        self.assertIsNone(last["current_subtest_success_count"])
+        self.assertEqual(last["current_evidence"], "skip+failure")
+        rendered = render_comparison(result)
+        self.assertIn("skip (20), skip+failure (1)", rendered)
+        self.assertIn("1 / ? / 0 / 0", rendered)
+
     def test_success_callback_report_validation(self):
         from embodied_agent.ci_report_validation import validate_report
 

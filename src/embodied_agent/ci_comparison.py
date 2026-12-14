@@ -7,7 +7,7 @@ import json
 import math
 from collections import Counter
 from decimal import Decimal
-from itertools import pairwise
+from itertools import chain, pairwise
 from pathlib import Path
 from statistics import median
 
@@ -198,11 +198,16 @@ def current_skip_streaks(skips):
     return skip_spans(skip_histories(skips), len(skips) - 1)
 
 
-def ended_skip_evidence(successes, failures, errors, timed_parent, whole_case):
-    if successes or failures or errors:
+def skip_evidence(skips, successes, failures, errors, timed_parent, whole_case):
+    if skips or successes or failures or errors:
         observed = [
             label
-            for count, label in ((successes, "success"), (failures, "failure"), (errors, "error"))
+            for count, label in (
+                (skips, "skip"),
+                (successes, "success"),
+                (failures, "failure"),
+                (errors, "error"),
+            )
             if count
         ]
         return "+".join(observed)
@@ -213,7 +218,7 @@ def ended_skip_evidence(successes, failures, errors, timed_parent, whole_case):
     return "success_data_unavailable" if successes is None else "no_matching_event"
 
 
-def ended_skip_streaks(histories, current_states, current_report, current_events):
+def skip_streak_results(histories, current_states, current_report, current_events):
     previous = len(histories) - 2
     timed = {row["test"] for row in current_report["test_timings"]}
     successes = {
@@ -226,29 +231,32 @@ def ended_skip_streaks(histories, current_states, current_report, current_events
         for category, test, _ in events
     )
     missing_count = 0 if "successful_subtests" in current_report else None
+    active = skip_spans(histories, previous + 1)
     ended = []
     for span in skip_spans(histories, previous):
-        parent = span["parent_test"]
-        test = span["test"]
-        if (parent, test) in histories[-1]:
-            continue
+        if (span["parent_test"], span["test"]) not in histories[-1]:
+            span["last_reasons"] = span.pop("current_reasons")
+            span["last_skip_run"] = f"B{previous + 1}"
+            ended.append(span)
+
+    for span in chain(active, ended):
+        parent, test = span["parent_test"], span["test"]
+        skips = sum(span.get("current_reasons", {}).values())
         passed = successes.get((parent, test), missing_count)
         failures = negatives[parent, test, "failures"]
         errors = negatives[parent, test, "errors"]
-        span["last_reasons"] = span.pop("current_reasons")
         span.update(
-            last_skip_run=f"B{previous + 1}",
+            current_skip_count=skips,
             parent_timing_recorded=parent in timed,
             current_parent_outcome=current_states.get(parent),
             current_subtest_success_count=passed,
             current_failure_count=failures,
             current_error_count=errors,
-            current_evidence=ended_skip_evidence(
-                passed, failures, errors, parent in timed, parent == test
+            current_evidence=skip_evidence(
+                skips, passed, failures, errors, parent in timed, parent == test
             ),
         )
-        ended.append(span)
-    return ended
+    return active, ended
 
 
 def run_history(reports, states):
@@ -322,12 +330,13 @@ def run_history(reports, states):
             recovered.append(row)
     for rows in (active, recovered):
         rows.sort(key=lambda row: (-row["observed_runs"], row["test"]))
+    active_skips, ended_skips = skip_streak_results(histories, states[-1], reports[-1], events[-1])
     return {
         "membership_transitions": transitions,
         "current_failure_streaks": active,
         "current_recoveries": recovered,
-        "current_skip_streaks": skip_spans(histories, current),
-        "ended_skip_streaks": ended_skip_streaks(histories, states[-1], reports[-1], events[-1]),
+        "current_skip_streaks": active_skips,
+        "ended_skip_streaks": ended_skips,
         "current_relapses": sorted(relapses, key=lambda row: row["test"]),
     }
 
@@ -763,17 +772,32 @@ def render_comparison(report):
                 "",
                 f"Showing {min(20, len(skipped))} of {len(skipped)} identities, longest observed streak first.",
                 "",
-                "| Parent | Test | First observed | Runs | Reason changes | Current reasons (count) |",
-                "| --- | --- | --- | ---: | ---: | --- |",
+                "| Parent | Test | First observed | Runs | Reason changes | Current reasons (count) | Skip / success / failure / error events | Parent outcome |",
+                "| --- | --- | --- | ---: | ---: | --- | --- | --- |",
             ]
         )
         for row in skipped[:20]:
             reasons = ", ".join(
                 f"{reason} ({count})" for reason, count in row["current_reasons"].items()
             )
+            counts = [
+                sum(row["current_reasons"].values()),
+                row.get("current_subtest_success_count"),
+                row.get("current_failure_count"),
+                row.get("current_error_count"),
+            ]
+            observed = " / ".join("?" if count is None else str(count) for count in counts)
             lines.append(
-                f"| <code>{safe(row['parent_test'])}</code> | <code>{safe(row['test'])}</code> | {row['first_run']} | {row['observed_runs']} | {row['reason_changes']} | <code>{safe(reasons)}</code> |"
+                f"| <code>{safe(row['parent_test'])}</code> | <code>{safe(row['test'])}</code> | {row['first_run']} | {row['observed_runs']} | {row['reason_changes']} | <code>{safe(reasons)}</code> | {observed} | {row.get('current_parent_outcome') or 'unknown'} |"
             )
+        totals = Counter(row.get("current_evidence", "unknown") for row in skipped)
+        summary = ", ".join(f"{label} ({count})" for label, count in sorted(totals.items()))
+        lines.extend(
+            [
+                "",
+                f"Observed events across all {len(skipped)} currently skipped identities: {summary}.",
+            ]
+        )
     ended = report.get("ended_skip_streaks", [])
     if ended:
         lines.extend(
