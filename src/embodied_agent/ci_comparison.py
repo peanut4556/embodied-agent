@@ -160,7 +160,7 @@ def skip_delta(counts):
     ]
 
 
-def current_skip_streaks(skips):
+def skip_histories(skips):
     histories = []
     for records in skips:
         grouped = {}
@@ -168,8 +168,11 @@ def current_skip_streaks(skips):
             grouped.setdefault((parent, test), {})[reason] = count
         histories.append(grouped)
 
+    return histories
+
+
+def skip_spans(histories, current):
     streaks = []
-    current = len(histories) - 1
     for identity, reasons in histories[current].items():
         start = current
         reason_changes = 0
@@ -183,7 +186,7 @@ def current_skip_streaks(skips):
                 "parent_test": identity[0],
                 "test": identity[1],
                 "observed_runs": current - start + 1,
-                "first_run": "current" if start == current else f"B{start + 1}",
+                "first_run": "current" if start == len(histories) - 1 else f"B{start + 1}",
                 "reason_changes": reason_changes,
                 "current_reasons": dict(sorted(reasons.items())),
             }
@@ -191,9 +194,32 @@ def current_skip_streaks(skips):
     return sorted(streaks, key=lambda row: (-row["observed_runs"], row["parent_test"], row["test"]))
 
 
+def current_skip_streaks(skips):
+    return skip_spans(skip_histories(skips), len(skips) - 1)
+
+
+def ended_skip_streaks(histories, current_states, current_report):
+    previous = len(histories) - 2
+    timed = {row["test"] for row in current_report["test_timings"]}
+    ended = []
+    for span in skip_spans(histories, previous):
+        parent = span["parent_test"]
+        if (parent, span["test"]) in histories[-1]:
+            continue
+        span["last_reasons"] = span.pop("current_reasons")
+        span.update(
+            last_skip_run=f"B{previous + 1}",
+            parent_timing_recorded=parent in timed,
+            current_parent_outcome=current_states.get(parent),
+        )
+        ended.append(span)
+    return ended
+
+
 def run_history(reports, states):
     transitions = membership_transitions(states)
     skips = [skip_records(report) for report in reports]
+    histories = skip_histories(skips)
     for interval, (previous, following) in zip(transitions, pairwise(skips), strict=True):
         interval["skip_changes"] = {
             "added": skip_delta(following - previous),
@@ -265,7 +291,8 @@ def run_history(reports, states):
         "membership_transitions": transitions,
         "current_failure_streaks": active,
         "current_recoveries": recovered,
-        "current_skip_streaks": current_skip_streaks(skips),
+        "current_skip_streaks": skip_spans(histories, current),
+        "ended_skip_streaks": ended_skip_streaks(histories, states[-1], reports[-1]),
         "current_relapses": sorted(relapses, key=lambda row: row["test"]),
     }
 
@@ -711,6 +738,27 @@ def render_comparison(report):
             )
             lines.append(
                 f"| <code>{safe(row['parent_test'])}</code> | <code>{safe(row['test'])}</code> | {row['first_run']} | {row['observed_runs']} | {row['reason_changes']} | <code>{safe(reasons)}</code> |"
+            )
+    ended = report.get("ended_skip_streaks", [])
+    if ended:
+        lines.extend(
+            [
+                "",
+                "## Previously skipped records absent in current run",
+                "",
+                f"Showing {min(20, len(ended))} of {len(ended)} ended streaks.",
+                "",
+                "| Parent | Test | First skip | Last skip | Runs | Last reasons (count) | Parent timed | Current parent outcome |",
+                "| --- | --- | --- | --- | ---: | --- | --- | --- |",
+            ]
+        )
+        for row in ended[:20]:
+            reasons = ", ".join(
+                f"{reason} ({count})" for reason, count in row["last_reasons"].items()
+            )
+            timed = "yes" if row["parent_timing_recorded"] else "no"
+            lines.append(
+                f"| <code>{safe(row['parent_test'])}</code> | <code>{safe(row['test'])}</code> | {row['first_run']} | {row['last_skip_run']} | {row['observed_runs']} | <code>{safe(reasons)}</code> | {timed} | {row['current_parent_outcome'] or 'absent'} |"
             )
     skip_examples = []
     skip_counts = []

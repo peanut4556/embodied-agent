@@ -672,3 +672,41 @@ class ComparisonTests(unittest.TestCase):
             [(r["parent_test"], r["first_run"], r["observed_runs"]) for r in result],
             [("b", "B3", 2), ("a", "current", 1)],
         )
+
+    def test_ended_skip_reports_parent_timing_without_inferring_subtest_pass(self):
+        from embodied_agent.ci_comparison import compare_many, render_comparison
+
+        paths = self.baselines()
+        for path in paths[1:]:
+            data = json.loads(path.read_text())
+            data["policy"]["max_skips"] = 2
+            data["skipped"] = [
+                {"parent_test": "a", "test": "a <optional>", "reason": "optional"}
+            ] * 2
+            path.write_text(json.dumps(data))
+        self.write(self.after, {"a": 4}, failures=["a"])
+        result = compare_many(paths, self.after)
+        (row,) = result["ended_skip_streaks"]
+        self.assertEqual(
+            (row["first_run"], row["last_skip_run"], row["observed_runs"]), ("B2", "B3", 2)
+        )
+        self.assertEqual(row["last_reasons"], {"optional": 2})
+        self.assertTrue(row["parent_timing_recorded"])
+        self.assertEqual(row["current_parent_outcome"], "failure")
+        self.assertIn("a &lt;optional&gt;", render_comparison(result))
+        self.write(self.after, {"other": 4})
+        (absent,) = compare_many(paths, self.after)["ended_skip_streaks"]
+        self.assertFalse(absent["parent_timing_recorded"])
+        self.assertIsNone(absent["current_parent_outcome"])
+
+    def test_single_baseline_changed_reason_keeps_skip_active(self):
+        for path, reason in ((self.before, "before"), (self.after, "after")):
+            self.write(path, {"a": 1})
+            data = json.loads(path.read_text())
+            data.update(
+                skipped=[{"test": "a", "reason": reason}], policy={"max_skips": 1, "issues": []}
+            )
+            path.write_text(json.dumps(data))
+        result = compare(self.before, self.after)
+        self.assertEqual(result["ended_skip_streaks"], [])
+        self.assertEqual(result["current_skip_streaks"][0]["reason_changes"], 1)
