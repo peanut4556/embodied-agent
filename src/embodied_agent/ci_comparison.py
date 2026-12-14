@@ -198,25 +198,54 @@ def current_skip_streaks(skips):
     return skip_spans(skip_histories(skips), len(skips) - 1)
 
 
-def ended_skip_streaks(histories, current_states, current_report):
+def ended_skip_evidence(successes, failures, errors, timed_parent, whole_case):
+    if successes or failures or errors:
+        observed = [
+            label
+            for count, label in ((successes, "success"), (failures, "failure"), (errors, "error"))
+            if count
+        ]
+        return "+".join(observed)
+    if not timed_parent:
+        return "parent_not_timed"
+    if whole_case:
+        return "see_parent_outcome"
+    return "success_data_unavailable" if successes is None else "no_matching_event"
+
+
+def ended_skip_streaks(histories, current_states, current_report, current_events):
     previous = len(histories) - 2
     timed = {row["test"] for row in current_report["test_timings"]}
     successes = {
         (row["parent_test"], row["test"]): row["count"]
         for row in current_report.get("successful_subtests", [])
     }
+    negatives = Counter(
+        (parent, test, category)
+        for parent, events in current_events.items()
+        for category, test, _ in events
+    )
     missing_count = 0 if "successful_subtests" in current_report else None
     ended = []
     for span in skip_spans(histories, previous):
         parent = span["parent_test"]
-        if (parent, span["test"]) in histories[-1]:
+        test = span["test"]
+        if (parent, test) in histories[-1]:
             continue
+        passed = successes.get((parent, test), missing_count)
+        failures = negatives[parent, test, "failures"]
+        errors = negatives[parent, test, "errors"]
         span["last_reasons"] = span.pop("current_reasons")
         span.update(
             last_skip_run=f"B{previous + 1}",
             parent_timing_recorded=parent in timed,
             current_parent_outcome=current_states.get(parent),
-            current_subtest_success_count=successes.get((parent, span["test"]), missing_count),
+            current_subtest_success_count=passed,
+            current_failure_count=failures,
+            current_error_count=errors,
+            current_evidence=ended_skip_evidence(
+                passed, failures, errors, parent in timed, parent == test
+            ),
         )
         ended.append(span)
     return ended
@@ -298,7 +327,7 @@ def run_history(reports, states):
         "current_failure_streaks": active,
         "current_recoveries": recovered,
         "current_skip_streaks": skip_spans(histories, current),
-        "ended_skip_streaks": ended_skip_streaks(histories, states[-1], reports[-1]),
+        "ended_skip_streaks": ended_skip_streaks(histories, states[-1], reports[-1], events[-1]),
         "current_relapses": sorted(relapses, key=lambda row: row["test"]),
     }
 
@@ -754,19 +783,30 @@ def render_comparison(report):
                 "",
                 f"Showing {min(20, len(ended))} of {len(ended)} ended streaks.",
                 "",
-                "| Parent | Test | First skip | Last skip | Runs | Last reasons (count) | Parent timed | Current parent outcome | Subtest success callbacks |",
-                "| --- | --- | --- | --- | ---: | --- | --- | --- | ---: |",
+                "| Parent | Test | First skip | Last skip | Runs | Last reasons (count) | Parent timed | Current parent outcome | Success / failure / error events | Current evidence |",
+                "| --- | --- | --- | --- | ---: | --- | --- | --- | ---: | --- |",
             ]
         )
+        evidence_counts = Counter(row.get("current_evidence", "unknown") for row in ended)
         for row in ended[:20]:
             reasons = ", ".join(
                 f"{reason} ({count})" for reason, count in row["last_reasons"].items()
             )
             successes = row.get("current_subtest_success_count")
+            counts = " / ".join(
+                str(number) if number is not None else "?"
+                for number in (
+                    successes,
+                    row.get("current_failure_count"),
+                    row.get("current_error_count"),
+                )
+            )
             timed = "yes" if row["parent_timing_recorded"] else "no"
             lines.append(
-                f"| <code>{safe(row['parent_test'])}</code> | <code>{safe(row['test'])}</code> | {row['first_run']} | {row['last_skip_run']} | {row['observed_runs']} | <code>{safe(reasons)}</code> | {timed} | {row['current_parent_outcome'] or 'absent'} | {successes if successes is not None else 'unknown'} |"
+                f"| <code>{safe(row['parent_test'])}</code> | <code>{safe(row['test'])}</code> | {row['first_run']} | {row['last_skip_run']} | {row['observed_runs']} | <code>{safe(reasons)}</code> | {timed} | {row['current_parent_outcome'] or 'absent'} | {counts} | {row.get('current_evidence', 'unknown')} |"
             )
+        totals = ", ".join(f"{label} ({count})" for label, count in sorted(evidence_counts.items()))
+        lines.extend(["", f"Evidence across all {len(ended)} ended streaks: {totals}."])
     skip_examples = []
     skip_counts = []
     for pair in transitions:

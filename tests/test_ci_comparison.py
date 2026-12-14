@@ -696,11 +696,13 @@ class ComparisonTests(unittest.TestCase):
         self.assertTrue(row["parent_timing_recorded"])
         self.assertEqual(row["current_parent_outcome"], "failure")
         self.assertIsNone(row["current_subtest_success_count"])
+        self.assertEqual(row["current_evidence"], "success_data_unavailable")
         self.assertIn("a &lt;optional&gt;", render_comparison(result))
         self.write(self.after, {"other": 4})
         (absent,) = compare_many(paths, self.after)["ended_skip_streaks"]
         self.assertFalse(absent["parent_timing_recorded"])
         self.assertIsNone(absent["current_parent_outcome"])
+        self.assertEqual(absent["current_evidence"], "parent_not_timed")
 
     def test_ended_skips_use_real_success_callbacks_even_when_parent_fails(self):
         from scripts.run_core_ci import run_suite
@@ -727,6 +729,56 @@ class ComparisonTests(unittest.TestCase):
             self.assertEqual(
                 row["current_subtest_success_count"], 2 if "'fixed'" in row["test"] else 0
             )
+
+    def test_mixed_repetitions_keep_all_three_event_counts(self):
+        from embodied_agent.ci_comparison import render_comparison
+        from scripts.run_core_ci import run_suite
+
+        class Cases(unittest.TestCase):
+            def test_parts(self):
+                for operation in operations:
+                    with self.subTest(part="same"):
+                        if operation == "skip":
+                            self.skipTest("waiting")
+                        if operation == "error":
+                            raise RuntimeError("fixture")
+                        self.assertNotEqual(operation, "fail")
+
+        for name, operations in (("old", ["skip"]), ("new", ["pass", "fail", "fail", "error"])):
+            with contextlib.redirect_stderr(io.StringIO()):
+                run_suite(unittest.TestSuite([Cases("test_parts")]), self.root / name, max_skips=1)
+        before, after = (self.root / name / "tests.json" for name in ("old", "new"))
+        result = compare(before, after)
+        (row,) = result["ended_skip_streaks"]
+        self.assertEqual(row["current_evidence"], "success+failure+error")
+        self.assertEqual((row["current_failure_count"], row["current_error_count"]), (2, 1))
+        self.assertIn("1 / 2 / 1 | success+failure+error", render_comparison(result))
+        data = json.loads(after.read_text())
+        del data["successful_subtests"]
+        after.write_text(json.dumps(data))
+        (legacy,) = compare(before, after)["ended_skip_streaks"]
+        self.assertEqual(legacy["current_evidence"], "failure+error")
+        self.assertIsNone(legacy["current_subtest_success_count"])
+
+    def test_ended_summary_includes_rows_beyond_display_limit(self):
+        from embodied_agent.ci_comparison import render_comparison
+
+        self.write(self.before, {"a": 1})
+        self.write(self.after, {"a": 1})
+        data = json.loads(self.before.read_text())
+        data.update(
+            policy={"max_skips": 21, "issues": []},
+            skipped=[
+                {"test": f"child{i}", "parent_test": "a", "reason": "optional"} for i in range(21)
+            ],
+        )
+        self.before.write_text(json.dumps(data))
+        data = json.loads(self.after.read_text())
+        data["successful_subtests"] = []
+        self.after.write_text(json.dumps(data))
+        rendered = render_comparison(compare(self.before, self.after))
+        self.assertIn("Showing 20 of 21 ended streaks", rendered)
+        self.assertIn("no_matching_event (21)", rendered)
 
     def test_success_callback_report_validation(self):
         from embodied_agent.ci_report_validation import validate_report
