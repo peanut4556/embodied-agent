@@ -838,6 +838,48 @@ class ComparisonTests(unittest.TestCase):
         self.assertIn("skip (20), skip+failure (1)", rendered)
         self.assertIn("1 / ? / 0 / 0", rendered)
 
+    def test_continuing_skips_track_failure_counts_across_each_interval(self):
+        from embodied_agent.ci_comparison import compare_many, render_comparison
+
+        paths = self.baselines()
+        self.write(self.after, {"a": 2})
+        for path, failures, errors in zip(
+            [*paths, self.after], [0, 2, 0, 0], [0, 0, 2, 2], strict=True
+        ):
+            data = json.loads(path.read_text())
+            event = {"parent_test": "a", "test": "a <part>", "traceback": "fixture"}
+            data.update(
+                skipped=[{"parent_test": "a", "test": "a <part>", "reason": "waiting"}],
+                failures=[event] * failures,
+                errors=[event] * errors,
+                successful=not (failures or errors),
+                unittest_successful=not (failures or errors),
+                policy={"max_skips": 1, "issues": []},
+            )
+            path.write_text(json.dumps(data))
+        result = compare_many(paths, self.after)
+        changes = [
+            pair["continuing_skip_failure_changes"] for pair in result["membership_transitions"]
+        ]
+        self.assertEqual([len(rows) for rows in changes], [1, 1, 0])
+        self.assertEqual(changes[0][0]["current_failures"], 2)
+        self.assertEqual(
+            changes[1][0],
+            {
+                "parent_test": "a",
+                "test": "a <part>",
+                "previous_failures": 2,
+                "current_failures": 0,
+                "previous_errors": 0,
+                "current_errors": 2,
+            },
+        )
+        section = render_comparison(result).split(
+            "## Failure changes in continuously skipped tests"
+        )[1]
+        self.assertLess(section.index("B2 → B3"), section.index("B1 → B2"))
+        self.assertIn("a &lt;part&gt;", section)
+
     def test_success_callback_report_validation(self):
         from embodied_agent.ci_report_validation import validate_report
 

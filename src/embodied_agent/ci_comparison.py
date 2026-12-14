@@ -218,18 +218,21 @@ def skip_evidence(skips, successes, failures, errors, timed_parent, whole_case):
     return "success_data_unavailable" if successes is None else "no_matching_event"
 
 
-def skip_streak_results(histories, current_states, current_report, current_events):
+def negative_event_counts(events_by_parent):
+    return Counter(
+        (parent, test, category)
+        for parent, events in events_by_parent.items()
+        for category, test, _ in events
+    )
+
+
+def skip_streak_results(histories, current_states, current_report, negatives):
     previous = len(histories) - 2
     timed = {row["test"] for row in current_report["test_timings"]}
     successes = {
         (row["parent_test"], row["test"]): row["count"]
         for row in current_report.get("successful_subtests", [])
     }
-    negatives = Counter(
-        (parent, test, category)
-        for parent, events in current_events.items()
-        for category, test, _ in events
-    )
     missing_count = 0 if "successful_subtests" in current_report else None
     active = skip_spans(histories, previous + 1)
     ended = []
@@ -269,6 +272,26 @@ def run_history(reports, states):
             "removed": skip_delta(previous - following),
         }
     events = [failure_events(report) for report in reports]
+    negative_counts = [negative_event_counts(rows) for rows in events]
+    for interval, (old_skips, new_skips), (old, new) in zip(
+        transitions, pairwise(histories), pairwise(negative_counts), strict=True
+    ):
+        changes = []
+        for parent, test in sorted(old_skips.keys() & new_skips.keys()):
+            before = [old[parent, test, category] for category in ("failures", "errors")]
+            after = [new[parent, test, category] for category in ("failures", "errors")]
+            if before != after:
+                changes.append(
+                    {
+                        "parent_test": parent,
+                        "test": test,
+                        "previous_failures": before[0],
+                        "current_failures": after[0],
+                        "previous_errors": before[1],
+                        "current_errors": after[1],
+                    }
+                )
+        interval["continuing_skip_failure_changes"] = changes
     evidence = [summarize_failure_events(rows) for rows in events]
     for interval, (before, after), (old_rows, new_rows) in zip(
         transitions, pairwise(evidence), pairwise(events), strict=True
@@ -330,7 +353,9 @@ def run_history(reports, states):
             recovered.append(row)
     for rows in (active, recovered):
         rows.sort(key=lambda row: (-row["observed_runs"], row["test"]))
-    active_skips, ended_skips = skip_streak_results(histories, states[-1], reports[-1], events[-1])
+    active_skips, ended_skips = skip_streak_results(
+        histories, states[-1], reports[-1], negative_counts[-1]
+    )
     return {
         "membership_transitions": transitions,
         "current_failure_streaks": active,
@@ -798,6 +823,30 @@ def render_comparison(report):
                 f"Observed events across all {len(skipped)} currently skipped identities: {summary}.",
             ]
         )
+    changed_count = sum(
+        len(pair.get("continuing_skip_failure_changes", [])) for pair in transitions
+    )
+    if changed_count:
+        lines.extend(
+            [
+                "",
+                "## Failure changes in continuously skipped tests",
+                "",
+                f"Showing {min(20, changed_count)} of {changed_count} changes, latest interval first.",
+                "",
+                "| Interval | Parent | Test | Failures | Errors |",
+                "| --- | --- | --- | --- | --- |",
+            ]
+        )
+        shown = 0
+        for pair in reversed(transitions):
+            for row in pair.get("continuing_skip_failure_changes", [])[: 20 - shown]:
+                lines.append(
+                    f"| {pair['from_run']} → {pair['to_run']} | <code>{safe(row['parent_test'])}</code> | <code>{safe(row['test'])}</code> | {row['previous_failures']} → {row['current_failures']} | {row['previous_errors']} → {row['current_errors']} |"
+                )
+                shown += 1
+            if shown == 20:
+                break
     ended = report.get("ended_skip_streaks", [])
     if ended:
         lines.extend(
