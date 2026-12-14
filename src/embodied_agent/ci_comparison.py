@@ -265,7 +265,7 @@ def skip_streak_results(histories, current_states, current_report, negatives, su
     return active, ended
 
 
-def run_history(reports, states):
+def run_history(reports, states, trace_subtest=None):
     transitions = membership_transitions(states)
     skips = [skip_records(report) for report in reports]
     histories = skip_histories(skips)
@@ -381,7 +381,7 @@ def run_history(reports, states):
     active_skips, ended_skips = skip_streak_results(
         histories, states[-1], reports[-1], negative_counts[-1], success_counts[-1]
     )
-    return {
+    result = {
         "membership_transitions": transitions,
         "current_failure_streaks": active,
         "current_recoveries": recovered,
@@ -389,6 +389,26 @@ def run_history(reports, states):
         "ended_skip_streaks": ended_skips,
         "current_relapses": sorted(relapses, key=lambda row: row["test"]),
     }
+    if trace_subtest is not None:
+        parent, test = trace_subtest
+        rows = []
+        for index, report in enumerate(reports):
+            reasons = histories[index].get((parent, test), {})
+            passed = success_counts[index]
+            rows.append(
+                {
+                    "run": "current" if index == current else f"B{index + 1}",
+                    "parent_timed": any(row["test"] == parent for row in report["test_timings"]),
+                    "parent_outcome": states[index].get(parent),
+                    "skip_reasons": reasons,
+                    "skips": sum(reasons.values()),
+                    "successes": None if passed is None else passed.get((parent, test), 0),
+                    "failures": negative_counts[index][parent, test, "failures"],
+                    "errors": negative_counts[index][parent, test, "errors"],
+                }
+            )
+        result["subtest_history"] = {"parent_test": parent, "test": test, "runs": rows}
+    return result
 
 
 def observed_failure_span(identity, end, evidence, states):
@@ -485,7 +505,7 @@ def module_timings(eligible, baselines, current, min_increase_s, min_ratio):
     return sorted(rows, key=lambda row: (-row["change_s"], row["module"]))
 
 
-def compare(baseline, current, *, min_increase_s=0.05, min_ratio=2.0):
+def compare(baseline, current, *, min_increase_s=0.05, min_ratio=2.0, trace_subtest=None):
     validate_thresholds(min_increase_s, min_ratio)
     old, old_hash = load_report(baseline)
     new, new_hash = load_report(current)
@@ -535,13 +555,13 @@ def compare(baseline, current, *, min_increase_s=0.05, min_ratio=2.0):
         "timing_eligible_count": len(eligible),
         "timing_exclusions": excluded,
         "module_coverage": module_coverage(eligible, excluded),
-        **run_history([old, new], [before, after]),
+        **run_history([old, new], [before, after], trace_subtest),
         "thresholds": {"min_increase_s": min_increase_s, "min_ratio": min_ratio},
         "timing_scope": "Single-run observations; not a statistical performance regression verdict.",
     }
 
 
-def compare_many(baselines, current, *, min_increase_s=0.05, min_ratio=2.0):
+def compare_many(baselines, current, *, min_increase_s=0.05, min_ratio=2.0, trace_subtest=None):
     validate_thresholds(min_increase_s, min_ratio)
     if not 3 <= len(baselines) <= 20:
         raise ValueError("multi-run comparison requires 3 to 20 baselines")
@@ -609,7 +629,7 @@ def compare_many(baselines, current, *, min_increase_s=0.05, min_ratio=2.0):
         ),
         "timing_eligible_count": len(eligible),
         "timing_exclusions": excluded,
-        **run_history([*(report for report, _ in loaded), new], [*histories, after]),
+        **run_history([*(report for report, _ in loaded), new], [*histories, after], trace_subtest),
         "module_coverage": module_coverage(eligible, excluded),
         "thresholds": {"min_increase_s": min_increase_s, "min_ratio": min_ratio},
         "timing_scope": "Median of supplied runs; no environment equivalence or statistical regression claim.",
@@ -1090,6 +1110,26 @@ def render_comparison(report):
             "",
         ]
     )
+    if history := report.get("subtest_history"):
+        lines.extend(
+            [
+                "",
+                "## Selected subtest history",
+                "",
+                f"Parent <code>{safe(history['parent_test'])}</code> · Test <code>{safe(history['test'])}</code>",
+                "",
+                "| Run | Parent timed | Parent outcome | Skips | Successes | Failures | Errors | Skip reasons (count) |",
+                "| --- | --- | --- | ---: | ---: | ---: | ---: | --- |",
+            ]
+        )
+        for row in history["runs"]:
+            reasons = ", ".join(
+                f"{reason} ({count})" for reason, count in sorted(row["skip_reasons"].items())
+            )
+            passed = row["successes"] if row["successes"] is not None else "?"
+            lines.append(
+                f"| {row['run']} | {'yes' if row['parent_timed'] else 'no'} | {row['parent_outcome'] or 'absent'} | {row['skips']} | {passed} | {row['failures']} | {row['errors']} | <code>{safe(reasons)}</code> |"
+            )
     return "\n".join(lines)
 
 
@@ -1109,6 +1149,12 @@ def main(argv=None):
     parser.add_argument("--output", type=Path, help="new directory for JSON and Markdown reports")
     parser.add_argument("--min-increase-s", type=float, default=0.05)
     parser.add_argument("--min-ratio", type=float, default=2.0)
+    parser.add_argument(
+        "--trace-subtest",
+        nargs=2,
+        metavar=("PARENT_ID", "TEST_ID"),
+        help="show exact subtest evidence in every selected run",
+    )
     args = parser.parse_args(argv)
     try:
         comparator = compare if len(args.baseline) == 1 else compare_many
@@ -1117,6 +1163,7 @@ def main(argv=None):
             args.current,
             min_increase_s=args.min_increase_s,
             min_ratio=args.min_ratio,
+            trace_subtest=args.trace_subtest,
         )
         if args.output is not None:
             save_comparison(args.output, report)

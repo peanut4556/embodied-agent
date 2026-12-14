@@ -915,6 +915,59 @@ class ComparisonTests(unittest.TestCase):
         self.assertIn("&lt;child&gt;", section)
         self.assertLess(section.index("B4 → current"), section.index("B2 → B3"))
 
+    def test_trace_cli_retains_gaps_unknown_success_and_exact_identity(self):
+        from embodied_agent.ci_comparison import main
+
+        paths = self.baselines()
+        self.write(self.after, {"a": 1, "b": 1})
+        first = json.loads(paths[0].read_text())
+        first.update(
+            skipped=[{"parent_test": "a", "test": "<child>", "reason": "offline"}] * 2,
+            policy={"max_skips": 2, "issues": []},
+        )
+        paths[0].write_text(json.dumps(first))
+        self.write(paths[1], {"b": 1})
+        latest = json.loads(self.after.read_text())
+        latest["successful_subtests"] = [
+            {"parent_test": parent, "test": "<child>", "count": count}
+            for parent, count in (("a", 2), ("b", 5))
+        ]
+        latest.update(
+            errors=[{"parent_test": "a", "test": "<child>", "traceback": "fixture"}],
+            successful=False,
+            unittest_successful=False,
+        )
+        self.after.write_text(json.dumps(latest))
+        for baselines in ([paths[0]], paths):
+            output = self.root / f"trace-{len(baselines)}"
+            args = [arg for path in baselines for arg in ("--baseline", str(path))]
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = main(
+                    [
+                        *args,
+                        "--current",
+                        str(self.after),
+                        "--output",
+                        str(output),
+                        "--trace-subtest",
+                        "a",
+                        "<child>",
+                    ]
+                )
+            self.assertEqual(code, 0)
+            rows = json.loads((output / "comparison.json").read_text())["subtest_history"]["runs"]
+            self.assertEqual(len(rows), len(baselines) + 1)
+            self.assertEqual(rows[0]["skip_reasons"], {"offline": 2})
+            self.assertIsNone(rows[0]["successes"])
+            if len(baselines) > 1:
+                self.assertFalse(rows[1]["parent_timed"])
+                self.assertIsNone(rows[1]["parent_outcome"])
+            self.assertEqual(
+                (rows[-1]["run"], rows[-1]["successes"], rows[-1]["errors"]), ("current", 2, 1)
+            )
+            self.assertIn("&lt;child&gt;", (output / "comparison.md").read_text())
+        self.assertNotIn("subtest_history", compare(paths[0], self.after))
+
     def test_success_callback_report_validation(self):
         from embodied_agent.ci_report_validation import validate_report
 
