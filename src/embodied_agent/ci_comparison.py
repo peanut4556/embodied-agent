@@ -141,7 +141,7 @@ def event_delta(counts):
     ]
 
 
-def run_transitions(reports, states):
+def run_history(reports, states):
     transitions = membership_transitions(states)
     events = [failure_events(report) for report in reports]
     evidence = [summarize_failure_events(rows) for rows in events]
@@ -166,7 +166,26 @@ def run_transitions(reports, states):
                 }
             )
         interval["failure_evidence_changes"] = changes
-    return transitions
+    streaks = []
+    for identity, latest in evidence[-1].items():
+        start = len(evidence) - 1
+        changes = 0
+        while start > 0 and identity in evidence[start - 1]:
+            changes += evidence[start - 1][identity] != evidence[start][identity]
+            start -= 1
+        streaks.append(
+            {
+                "test": identity,
+                "observed_runs": len(evidence) - start,
+                "first_run": "current" if start == len(evidence) - 1 else f"B{start + 1}",
+                "preceding_outcome": states[start - 1].get(identity, "absent") if start else None,
+                "current_outcome": states[-1][identity],
+                "evidence_changes": changes,
+                "current_evidence": latest,
+            }
+        )
+    streaks.sort(key=lambda row: (-row["observed_runs"], row["test"]))
+    return {"membership_transitions": transitions, "current_failure_streaks": streaks}
 
 
 def module_name(identity):
@@ -298,7 +317,7 @@ def compare(baseline, current, *, min_increase_s=0.05, min_ratio=2.0):
         "timing_eligible_count": len(eligible),
         "timing_exclusions": excluded,
         "module_coverage": module_coverage(eligible, excluded),
-        "membership_transitions": run_transitions([old, new], [before, after]),
+        **run_history([old, new], [before, after]),
         "thresholds": {"min_increase_s": min_increase_s, "min_ratio": min_ratio},
         "timing_scope": "Single-run observations; not a statistical performance regression verdict.",
     }
@@ -372,9 +391,7 @@ def compare_many(baselines, current, *, min_increase_s=0.05, min_ratio=2.0):
         ),
         "timing_eligible_count": len(eligible),
         "timing_exclusions": excluded,
-        "membership_transitions": run_transitions(
-            [*(report for report, _ in loaded), new], [*histories, after]
-        ),
+        **run_history([*(report for report, _ in loaded), new], [*histories, after]),
         "module_coverage": module_coverage(eligible, excluded),
         "thresholds": {"min_increase_s": min_increase_s, "min_ratio": min_ratio},
         "timing_scope": "Median of supplied runs; no environment equivalence or statistical regression claim.",
@@ -506,6 +523,24 @@ def render_comparison(report):
                 lines.append(
                     f"| <code>{safe(item['test'])}</code> | {', '.join(present) or 'none'} | {safe(current_state)} |"
                 )
+    streaks = report.get("current_failure_streaks", [])
+    if streaks:
+        lines.extend(
+            [
+                "",
+                "## Current consecutive failures",
+                "",
+                f"Showing {min(20, len(streaks))} of {len(streaks)} current failure/error identities, longest observed streak first.",
+                "",
+                "| Test | First observed | Runs | Previous outcome | Current | Evidence changes |",
+                "| --- | --- | ---: | --- | --- | ---: |",
+            ]
+        )
+        for row in streaks[:20]:
+            previous = row["preceding_outcome"] or "before input window"
+            lines.append(
+                f"| <code>{safe(row['test'])}</code> | {row['first_run']} | {row['observed_runs']} | {previous} | {row['current_outcome']} | {row['evidence_changes']} |"
+            )
     recurring = [pair for pair in transitions if pair.get("recurring_failure_count")]
     if recurring:
         lines.extend(

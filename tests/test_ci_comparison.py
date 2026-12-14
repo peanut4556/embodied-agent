@@ -469,3 +469,35 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(added["traceback_sha256"], removed["traceback_sha256"])
         self.assertIn("case&lt;x&gt;", render_comparison(report))
         self.assertNotIn("private stack", json.dumps(report))
+
+    def test_current_failure_streak_tracks_window_and_evidence_changes(self):
+        from embodied_agent.ci_comparison import compare_many, render_comparison
+
+        paths = self.baselines(failures=[0, 1, 2])
+        self.write(self.after, {"a": 4}, failures=["a"])
+        report = json.loads(paths[1].read_text())
+        report["failures"][0]["traceback"] = "different"
+        paths[1].write_text(json.dumps(report))
+        result = compare_many(paths, self.after)
+        (streak,) = result["current_failure_streaks"]
+        self.assertEqual(
+            (streak["first_run"], streak["observed_runs"], streak["evidence_changes"]), ("B1", 4, 2)
+        )
+        self.assertIsNone(streak["preceding_outcome"])
+        self.assertIn("before input window", render_comparison(result))
+
+    def test_current_failure_streak_resets_on_pass_and_absence(self):
+        from embodied_agent.ci_comparison import compare_many
+
+        paths = self.baselines(failures=[0, 2])
+        self.write(self.after, {"a": 4, "new": 1}, failures=["a", "new"])
+        result = compare_many(paths, self.after)
+        self.assertEqual(
+            [
+                (r["test"], r["first_run"], r["observed_runs"], r["preceding_outcome"])
+                for r in result["current_failure_streaks"]
+            ],
+            [("a", "B3", 2, "passed"), ("new", "current", 1, "absent")],
+        )
+        self.write(self.after, {"a": 5})
+        self.assertEqual(compare(paths[-1], self.after)["current_failure_streaks"], [])
