@@ -168,6 +168,7 @@ def run_history(reports, states):
         interval["failure_evidence_changes"] = changes
     current = len(states) - 1
     active = []
+    relapses = []
     recovered = []
     for identity in evidence[current]:
         row = observed_failure_span(identity, current, evidence, states)
@@ -175,6 +176,26 @@ def run_history(reports, states):
             current_outcome=states[current][identity], current_evidence=evidence[current][identity]
         )
         active.append(row)
+        previous = current - 1
+        while previous >= 0 and states[previous].get(identity) == "passed":
+            previous -= 1
+        passed_runs = current - previous - 1
+        if passed_runs and previous >= 0 and identity in evidence[previous]:
+            prior = evidence[previous][identity]
+            latest = evidence[current][identity]
+            relapses.append(
+                {
+                    "test": identity,
+                    "previous_failure_run": f"B{previous + 1}",
+                    "passing_runs": passed_runs,
+                    "previous_outcome": states[previous][identity],
+                    "current_outcome": states[current][identity],
+                    "previous_evidence": prior,
+                    "current_evidence": latest,
+                    "same_evidence": prior == latest,
+                }
+            )
+
     for identity, last_evidence in evidence[current - 1].items():
         if states[current].get(identity) == "passed":
             row = observed_failure_span(identity, current - 1, evidence, states)
@@ -190,6 +211,7 @@ def run_history(reports, states):
         "membership_transitions": transitions,
         "current_failure_streaks": active,
         "current_recoveries": recovered,
+        "current_relapses": sorted(relapses, key=lambda row: row["test"]),
     }
 
 
@@ -577,6 +599,24 @@ def render_comparison(report):
         for row in recovered[:20]:
             lines.append(
                 f"| <code>{safe(row['test'])}</code> | {row['first_run']} | {row['last_failed_run']} | {row['observed_runs']} | {row['last_failed_outcome']} | {row['evidence_changes']} |"
+            )
+    relapses = report.get("current_relapses", [])
+    if relapses:
+        lines.extend(
+            [
+                "",
+                "## Failed again after passing",
+                "",
+                f"Showing {min(20, len(relapses))} of {len(relapses)} newly recurring failures.",
+                "",
+                "| Test | Previous failure | Passing runs | Current outcome | Error records |",
+                "| --- | --- | ---: | --- | --- |",
+            ]
+        )
+        for row in relapses[:20]:
+            match = "identical" if row["same_evidence"] else "changed"
+            lines.append(
+                f"| <code>{safe(row['test'])}</code> | {row['previous_failure_run']} | {row['passing_runs']} | {row['current_outcome']} | {match} |"
             )
     recurring = [pair for pair in transitions if pair.get("recurring_failure_count")]
     if recurring:

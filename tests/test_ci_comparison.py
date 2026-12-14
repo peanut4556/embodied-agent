@@ -539,3 +539,31 @@ class ComparisonTests(unittest.TestCase):
         (row,) = compare(self.before, self.after)["current_recoveries"]
         self.assertEqual((row["test"], row["first_run"], row["observed_runs"]), ("ok", "B1", 1))
         self.assertIsNone(row["preceding_outcome"])
+
+    def test_relapse_after_two_passes_distinguishes_changed_evidence(self):
+        from embodied_agent.ci_comparison import compare_many, render_comparison
+
+        paths = self.baselines(failures=[0])
+        self.write(self.after, {"a": 30}, failures=["a"])
+        for changed in (False, True):
+            if changed:
+                data = json.loads(self.after.read_text())
+                data["failures"][0]["traceback"] = "new message"
+                self.after.write_text(json.dumps(data))
+            report = compare_many(paths, self.after)
+            (row,) = report["current_relapses"]
+            self.assertEqual((row["previous_failure_run"], row["passing_runs"]), ("B1", 2))
+            self.assertEqual(row["same_evidence"], not changed)
+            self.assertIn("Failed again after passing", render_comparison(report))
+
+    def test_relapse_requires_unbroken_observed_passes(self):
+        from embodied_agent.ci_comparison import compare_many
+
+        paths = self.baselines(failures=[0])
+        self.write(self.after, {"a": 30}, failures=["a"])
+        for times, failures in (({"other": 5}, []), ({"a": 5}, ["a"])):
+            self.write(paths[-1], times, failures)
+            self.assertEqual(compare_many(paths, self.after)["current_relapses"], [])
+        self.write(paths[1], {"other": 6})
+        self.write(paths[-1], {"a": 5})
+        self.assertEqual(compare_many(paths, self.after)["current_relapses"], [])
