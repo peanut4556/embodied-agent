@@ -141,6 +141,11 @@ def event_delta(counts):
     ]
 
 
+def changed_events(previous, current):
+    old, new = Counter(previous), Counter(current)
+    return {"added_events": event_delta(new - old), "removed_events": event_delta(old - new)}
+
+
 def run_history(reports, states):
     transitions = membership_transitions(states)
     events = [failure_events(report) for report in reports]
@@ -154,15 +159,12 @@ def run_history(reports, states):
         for identity in sorted(recurring):
             if before[identity] == after[identity]:
                 continue
-            old = Counter(old_rows[identity])
-            new = Counter(new_rows[identity])
             changes.append(
                 {
                     "test": identity,
                     "before": before[identity],
                     "after": after[identity],
-                    "added_events": event_delta(new - old),
-                    "removed_events": event_delta(old - new),
+                    **changed_events(old_rows[identity], new_rows[identity]),
                 }
             )
         interval["failure_evidence_changes"] = changes
@@ -193,6 +195,7 @@ def run_history(reports, states):
                     "previous_evidence": prior,
                     "current_evidence": latest,
                     "same_evidence": prior == latest,
+                    **changed_events(events[previous][identity], events[current][identity]),
                 }
             )
 
@@ -449,6 +452,15 @@ def render_comparison(report):
             text = text[:300] + "…"
         return html.escape(text).replace("|", "&#124;")
 
+    def event_excerpt(change):
+        excerpt = []
+        for field, label in (("added_events", "Added"), ("removed_events", "Removed")):
+            for event in change.get(field, [])[:3]:
+                excerpt.append(
+                    f"  - {label} ×{event['count']} {event['category']} <code>{safe(event['test'])}</code> · <code>{event['traceback_sha256'][:12]}</code>"
+                )
+        return excerpt
+
     lines = [
         "# Core test comparison",
         "",
@@ -618,6 +630,16 @@ def render_comparison(report):
             lines.append(
                 f"| <code>{safe(row['test'])}</code> | {row['previous_failure_run']} | {row['passing_runs']} | {row['current_outcome']} | {match} |"
             )
+        for row in relapses[:20]:
+            excerpt = event_excerpt(row)
+            if excerpt:
+                lines.extend(
+                    [
+                        "",
+                        f"- {row['previous_failure_run']} → current · <code>{safe(row['test'])}</code>",
+                        *excerpt,
+                    ]
+                )
     recurring = [pair for pair in transitions if pair.get("recurring_failure_count")]
     if recurring:
         lines.extend(
@@ -639,11 +661,7 @@ def render_comparison(report):
                 entry = [
                     f"- {pair['from_run']} → {pair['to_run']} · <code>{safe(change['test'])}</code> · events {change['before']['count']} → {change['after']['count']}"
                 ]
-                for field, label in (("added_events", "Added"), ("removed_events", "Removed")):
-                    for event in change.get(field, [])[:3]:
-                        entry.append(
-                            f"  - {label} ×{event['count']} {event['category']} <code>{safe(event['test'])}</code> · <code>{event['traceback_sha256'][:12]}</code>"
-                        )
+                entry.extend(event_excerpt(change))
                 examples.append("\n".join(entry))
         if examples:
             lines.extend(

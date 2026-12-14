@@ -567,3 +567,26 @@ class ComparisonTests(unittest.TestCase):
         self.write(paths[1], {"other": 6})
         self.write(paths[-1], {"a": 5})
         self.assertEqual(compare_many(paths, self.after)["current_relapses"], [])
+
+    def test_relapse_compares_to_nearest_prior_failure_with_duplicate_subtests(self):
+        from embodied_agent.ci_comparison import compare_many, render_comparison
+
+        paths = self.baselines(failures=[0, 1])
+        old = json.loads(paths[1].read_text())
+        event = {"parent_test": "a", "test": "sub<x>", "traceback": "original text"}
+        old["failures"] = [event] * 3
+        paths[1].write_text(json.dumps(old))
+        new = dict(old, failures=[event], errors=[dict(event, traceback="changed text")])
+        self.after.write_text(json.dumps(new))
+        result = compare_many(paths, self.after)
+        (relapse,) = result["current_relapses"]
+        self.assertEqual(relapse["previous_failure_run"], "B2")
+        (added,) = relapse["added_events"]
+        (removed,) = relapse["removed_events"]
+        self.assertEqual(
+            (added["category"], added["count"], removed["category"], removed["count"]),
+            ("errors", 1, "failures", 2),
+        )
+        self.assertNotEqual(added["traceback_sha256"], removed["traceback_sha256"])
+        self.assertIn("Removed ×2 failures <code>sub&lt;x&gt;</code>", render_comparison(result))
+        self.assertNotIn("changed text", json.dumps(result))
