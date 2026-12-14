@@ -201,6 +201,11 @@ def current_skip_streaks(skips):
 def ended_skip_streaks(histories, current_states, current_report):
     previous = len(histories) - 2
     timed = {row["test"] for row in current_report["test_timings"]}
+    successes = {
+        (row["parent_test"], row["test"]): row["count"]
+        for row in current_report.get("successful_subtests", [])
+    }
+    missing_count = 0 if "successful_subtests" in current_report else None
     ended = []
     for span in skip_spans(histories, previous):
         parent = span["parent_test"]
@@ -211,6 +216,7 @@ def ended_skip_streaks(histories, current_states, current_report):
             last_skip_run=f"B{previous + 1}",
             parent_timing_recorded=parent in timed,
             current_parent_outcome=current_states.get(parent),
+            current_subtest_success_count=successes.get((parent, span["test"]), missing_count),
         )
         ended.append(span)
     return ended
@@ -748,17 +754,18 @@ def render_comparison(report):
                 "",
                 f"Showing {min(20, len(ended))} of {len(ended)} ended streaks.",
                 "",
-                "| Parent | Test | First skip | Last skip | Runs | Last reasons (count) | Parent timed | Current parent outcome |",
-                "| --- | --- | --- | --- | ---: | --- | --- | --- |",
+                "| Parent | Test | First skip | Last skip | Runs | Last reasons (count) | Parent timed | Current parent outcome | Subtest success callbacks |",
+                "| --- | --- | --- | --- | ---: | --- | --- | --- | ---: |",
             ]
         )
         for row in ended[:20]:
             reasons = ", ".join(
                 f"{reason} ({count})" for reason, count in row["last_reasons"].items()
             )
+            successes = row.get("current_subtest_success_count")
             timed = "yes" if row["parent_timing_recorded"] else "no"
             lines.append(
-                f"| <code>{safe(row['parent_test'])}</code> | <code>{safe(row['test'])}</code> | {row['first_run']} | {row['last_skip_run']} | {row['observed_runs']} | <code>{safe(reasons)}</code> | {timed} | {row['current_parent_outcome'] or 'absent'} |"
+                f"| <code>{safe(row['parent_test'])}</code> | <code>{safe(row['test'])}</code> | {row['first_run']} | {row['last_skip_run']} | {row['observed_runs']} | <code>{safe(reasons)}</code> | {timed} | {row['current_parent_outcome'] or 'absent'} | {successes if successes is not None else 'unknown'} |"
             )
     skip_examples = []
     skip_counts = []

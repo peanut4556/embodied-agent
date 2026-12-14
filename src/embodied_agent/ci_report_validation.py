@@ -62,8 +62,24 @@ def validate_report(report):
         duration = row.get("duration_s")
         if type(duration) not in (int, float) or not math.isfinite(duration) or duration < 0:
             raise ValueError("invalid test duration")
-    if len(set(ids)) != len(ids):
+    timed = set(ids)
+    if len(timed) != len(ids):
         raise ValueError("duplicate executed test identity")
+    if "successful_subtests" in report:
+        rows = report["successful_subtests"]
+        if not isinstance(rows, list):
+            raise TypeError("successful_subtests must be a list")
+        seen = set()
+        for row in rows:
+            if not isinstance(row, dict):
+                raise TypeError("invalid successful subtest entry")
+            parent = identity(row.get("parent_test"))
+            key = (parent, identity(row.get("test")))
+            if parent not in timed or key in seen:
+                raise ValueError("unknown parent or duplicate successful subtest")
+            if integer(row.get("count"), "successful subtest count") == 0:
+                raise ValueError("successful subtest count must be positive")
+            seen.add(key)
     non_skipped = integer(report.get("non_skipped_test_cases"), "non_skipped_test_cases")
     if non_skipped > count or count - non_skipped > len(report["skipped"]):
         raise ValueError("inconsistent non-skipped test count")

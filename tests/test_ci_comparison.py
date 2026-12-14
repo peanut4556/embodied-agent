@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import tempfile
 import unittest
@@ -693,11 +695,55 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(row["last_reasons"], {"optional": 2})
         self.assertTrue(row["parent_timing_recorded"])
         self.assertEqual(row["current_parent_outcome"], "failure")
+        self.assertIsNone(row["current_subtest_success_count"])
         self.assertIn("a &lt;optional&gt;", render_comparison(result))
         self.write(self.after, {"other": 4})
         (absent,) = compare_many(paths, self.after)["ended_skip_streaks"]
         self.assertFalse(absent["parent_timing_recorded"])
         self.assertIsNone(absent["current_parent_outcome"])
+
+    def test_ended_skips_use_real_success_callbacks_even_when_parent_fails(self):
+        from scripts.run_core_ci import run_suite
+
+        class Cases(unittest.TestCase):
+            def test_parts(self):
+                for part in parts:
+                    with self.subTest(part=part):
+                        if baseline:
+                            self.skipTest("waiting")
+                        self.assertNotEqual(part, "broken")
+
+        for baseline, parts, name in (
+            (True, ["fixed", "removed", "broken"], "old"),
+            (False, ["fixed", "fixed", "broken"], "new"),
+        ):
+            with contextlib.redirect_stderr(io.StringIO()):
+                run_suite(unittest.TestSuite([Cases("test_parts")]), self.root / name, max_skips=3)
+        result = compare(self.root / "old/tests.json", self.root / "new/tests.json")
+        rows = result["ended_skip_streaks"]
+        self.assertEqual(len(rows), 3)
+        for row in rows:
+            self.assertEqual(row["current_parent_outcome"], "failure")
+            self.assertEqual(
+                row["current_subtest_success_count"], 2 if "'fixed'" in row["test"] else 0
+            )
+
+    def test_success_callback_report_validation(self):
+        from embodied_agent.ci_report_validation import validate_report
+
+        self.write(self.after, {"parent": 1})
+        data = json.loads(self.after.read_text())
+        row = {"parent_test": "parent", "test": "child", "count": 1}
+        for invalid in (
+            None,
+            [row, row],
+            [dict(row, count=True)],
+            [dict(row, count=0)],
+            [dict(row, parent_test="unknown")],
+            [dict(row, test="")],
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises((ValueError, TypeError)):
+                validate_report(dict(data, successful_subtests=invalid))
 
     def test_single_baseline_changed_reason_keeps_skip_active(self):
         for path, reason in ((self.before, "before"), (self.after, "after")):

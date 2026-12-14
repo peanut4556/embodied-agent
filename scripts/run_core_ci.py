@@ -10,6 +10,7 @@ import time
 import traceback
 import unittest
 import xml.etree.ElementTree as ET
+from collections import Counter
 from pathlib import Path
 
 from embodied_agent.ci_progress import ProgressJournal
@@ -80,6 +81,7 @@ class TimedResult(unittest.TextTestResult):
         super().__init__(*args, **kwargs)
         self.progress = progress
         self.timings = []
+        self.successful_subtests = Counter()
         self.skipped_cases = 0
         self._current_test = None
 
@@ -89,6 +91,11 @@ class TimedResult(unittest.TextTestResult):
         self._current_test = test
         if self.progress is not None:
             self.progress.record("case_started", test=test.id())
+
+    def addSubTest(self, test, subtest, err):
+        super().addSubTest(test, subtest, err)
+        if err is None:
+            self.successful_subtests[test.id(), subtest.id()] += 1
 
     def addSkip(self, test, reason):
         if test is self._current_test:
@@ -253,6 +260,10 @@ def _run_suite(suite, output, *, max_skips=0):
             for t, trace in result.expectedFailures
         ],
         "unexpected_successes": [t.id() for t in result.unexpectedSuccesses],
+        "successful_subtests": [
+            {"parent_test": parent, "test": child, "count": count}
+            for (parent, child), count in sorted(result.successful_subtests.items())
+        ],
         "test_timings": result.timings,
         "slowest_tests": sorted(result.timings, key=lambda r: (-r["duration_s"], r["test"]))[:10],
     }
