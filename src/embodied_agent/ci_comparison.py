@@ -166,26 +166,46 @@ def run_history(reports, states):
                 }
             )
         interval["failure_evidence_changes"] = changes
-    streaks = []
-    for identity, latest in evidence[-1].items():
-        start = len(evidence) - 1
-        changes = 0
-        while start > 0 and identity in evidence[start - 1]:
-            changes += evidence[start - 1][identity] != evidence[start][identity]
-            start -= 1
-        streaks.append(
-            {
-                "test": identity,
-                "observed_runs": len(evidence) - start,
-                "first_run": "current" if start == len(evidence) - 1 else f"B{start + 1}",
-                "preceding_outcome": states[start - 1].get(identity, "absent") if start else None,
-                "current_outcome": states[-1][identity],
-                "evidence_changes": changes,
-                "current_evidence": latest,
-            }
+    current = len(states) - 1
+    active = []
+    recovered = []
+    for identity in evidence[current]:
+        row = observed_failure_span(identity, current, evidence, states)
+        row.update(
+            current_outcome=states[current][identity], current_evidence=evidence[current][identity]
         )
-    streaks.sort(key=lambda row: (-row["observed_runs"], row["test"]))
-    return {"membership_transitions": transitions, "current_failure_streaks": streaks}
+        active.append(row)
+    for identity, last_evidence in evidence[current - 1].items():
+        if states[current].get(identity) == "passed":
+            row = observed_failure_span(identity, current - 1, evidence, states)
+            row.update(
+                last_failed_run=f"B{current}",
+                last_failed_outcome=states[current - 1][identity],
+                last_evidence=last_evidence,
+            )
+            recovered.append(row)
+    for rows in (active, recovered):
+        rows.sort(key=lambda row: (-row["observed_runs"], row["test"]))
+    return {
+        "membership_transitions": transitions,
+        "current_failure_streaks": active,
+        "current_recoveries": recovered,
+    }
+
+
+def observed_failure_span(identity, end, evidence, states):
+    start = end
+    changes = 0
+    while start > 0 and identity in evidence[start - 1]:
+        changes += evidence[start - 1][identity] != evidence[start][identity]
+        start -= 1
+    return {
+        "test": identity,
+        "observed_runs": end - start + 1,
+        "first_run": "current" if start == len(states) - 1 else f"B{start + 1}",
+        "preceding_outcome": states[start - 1].get(identity, "absent") if start else None,
+        "evidence_changes": changes,
+    }
 
 
 def module_name(identity):
@@ -540,6 +560,23 @@ def render_comparison(report):
             previous = row["preceding_outcome"] or "before input window"
             lines.append(
                 f"| <code>{safe(row['test'])}</code> | {row['first_run']} | {row['observed_runs']} | {previous} | {row['current_outcome']} | {row['evidence_changes']} |"
+            )
+    recovered = report.get("current_recoveries", [])
+    if recovered:
+        lines.extend(
+            [
+                "",
+                "## Recovered in current run",
+                "",
+                f"Showing {min(20, len(recovered))} of {len(recovered)} recovered identities.",
+                "",
+                "| Test | First failure | Last failure | Failed runs | Last outcome | Evidence changes |",
+                "| --- | --- | --- | ---: | --- | ---: |",
+            ]
+        )
+        for row in recovered[:20]:
+            lines.append(
+                f"| <code>{safe(row['test'])}</code> | {row['first_run']} | {row['last_failed_run']} | {row['observed_runs']} | {row['last_failed_outcome']} | {row['evidence_changes']} |"
             )
     recurring = [pair for pair in transitions if pair.get("recurring_failure_count")]
     if recurring:

@@ -501,3 +501,41 @@ class ComparisonTests(unittest.TestCase):
         )
         self.write(self.after, {"a": 5})
         self.assertEqual(compare(paths[-1], self.after)["current_failure_streaks"], [])
+
+    def test_recovery_uses_last_failure_evidence_and_resets_after_pass(self):
+        from embodied_agent.ci_comparison import compare_many, render_comparison
+
+        paths = self.baselines(failures=[1, 2])
+        prior = json.loads(paths[2].read_text())
+        prior["errors"] = prior["failures"]
+        prior["failures"] = []
+        paths[2].write_text(json.dumps(prior))
+        self.write(self.after, {"a": 4})
+        report = compare_many(paths, self.after)
+        (row,) = report["current_recoveries"]
+        self.assertEqual(
+            (row["first_run"], row["last_failed_run"], row["observed_runs"]), ("B2", "B3", 2)
+        )
+        self.assertEqual(
+            (row["last_failed_outcome"], row["evidence_changes"], row["preceding_outcome"]),
+            ("error", 1, "passed"),
+        )
+        self.assertEqual(
+            row["last_evidence"],
+            report["membership_transitions"][1]["failure_evidence_changes"][0]["after"],
+        )
+        self.assertIn("Recovered in current run", render_comparison(report))
+
+    def test_disappearing_or_skipped_failure_is_not_a_recovery(self):
+        self.write(self.before, {"gone": 1, "skip": 1, "ok": 1}, failures=["gone", "skip", "ok"])
+        self.write(self.after, {"skip": 2, "ok": 2})
+        data = json.loads(self.after.read_text())
+        data.update(
+            skipped=[{"test": "skip", "reason": "unavailable"}],
+            non_skipped_test_cases=1,
+            policy={"max_skips": 1, "issues": []},
+        )
+        self.after.write_text(json.dumps(data))
+        (row,) = compare(self.before, self.after)["current_recoveries"]
+        self.assertEqual((row["test"], row["first_run"], row["observed_runs"]), ("ok", "B1", 1))
+        self.assertIsNone(row["preceding_outcome"])
