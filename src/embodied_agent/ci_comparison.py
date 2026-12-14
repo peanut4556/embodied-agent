@@ -226,14 +226,17 @@ def negative_event_counts(events_by_parent):
     )
 
 
-def skip_streak_results(histories, current_states, current_report, negatives):
+def success_event_counts(report):
+    if "successful_subtests" not in report:
+        return None
+    return {
+        (row["parent_test"], row["test"]): row["count"] for row in report["successful_subtests"]
+    }
+
+
+def skip_streak_results(histories, current_states, current_report, negatives, successes):
     previous = len(histories) - 2
     timed = {row["test"] for row in current_report["test_timings"]}
-    successes = {
-        (row["parent_test"], row["test"]): row["count"]
-        for row in current_report.get("successful_subtests", [])
-    }
-    missing_count = 0 if "successful_subtests" in current_report else None
     active = skip_spans(histories, previous + 1)
     ended = []
     for span in skip_spans(histories, previous):
@@ -245,7 +248,7 @@ def skip_streak_results(histories, current_states, current_report, negatives):
     for span in chain(active, ended):
         parent, test = span["parent_test"], span["test"]
         skips = sum(span.get("current_reasons", {}).values())
-        passed = successes.get((parent, test), missing_count)
+        passed = None if successes is None else successes.get((parent, test), 0)
         failures = negatives[parent, test, "failures"]
         errors = negatives[parent, test, "errors"]
         span.update(
@@ -273,11 +276,31 @@ def run_history(reports, states):
         }
     events = [failure_events(report) for report in reports]
     negative_counts = [negative_event_counts(rows) for rows in events]
-    for interval, (old_skips, new_skips), (old, new) in zip(
-        transitions, pairwise(histories), pairwise(negative_counts), strict=True
+    success_counts = [success_event_counts(report) for report in reports]
+    for interval, (old_skips, new_skips), (old, new), (old_pass, new_pass) in zip(
+        transitions,
+        pairwise(histories),
+        pairwise(negative_counts),
+        pairwise(success_counts),
+        strict=True,
     ):
         changes = []
-        for parent, test in sorted(old_skips.keys() & new_skips.keys()):
+        success_changes = []
+        continuing = sorted(old_skips.keys() & new_skips.keys())
+        comparable = old_pass is not None and new_pass is not None
+        for parent, test in continuing:
+            if comparable:
+                prior = old_pass.get((parent, test), 0)
+                latest = new_pass.get((parent, test), 0)
+                if prior != latest:
+                    success_changes.append(
+                        {
+                            "parent_test": parent,
+                            "test": test,
+                            "previous_successes": prior,
+                            "current_successes": latest,
+                        }
+                    )
             before = [old[parent, test, category] for category in ("failures", "errors")]
             after = [new[parent, test, category] for category in ("failures", "errors")]
             if before != after:
@@ -292,6 +315,8 @@ def run_history(reports, states):
                     }
                 )
         interval["continuing_skip_failure_changes"] = changes
+        interval["continuing_skip_success_changes"] = success_changes
+        interval["continuing_skip_success_uncompared"] = 0 if comparable else len(continuing)
     evidence = [summarize_failure_events(rows) for rows in events]
     for interval, (before, after), (old_rows, new_rows) in zip(
         transitions, pairwise(evidence), pairwise(events), strict=True
@@ -354,7 +379,7 @@ def run_history(reports, states):
     for rows in (active, recovered):
         rows.sort(key=lambda row: (-row["observed_runs"], row["test"]))
     active_skips, ended_skips = skip_streak_results(
-        histories, states[-1], reports[-1], negative_counts[-1]
+        histories, states[-1], reports[-1], negative_counts[-1], success_counts[-1]
     )
     return {
         "membership_transitions": transitions,
@@ -847,6 +872,37 @@ def render_comparison(report):
                 shown += 1
             if shown == 20:
                 break
+    success_changes = [
+        (interval, row)
+        for interval in reversed(transitions)
+        for row in interval.get("continuing_skip_success_changes", [])
+    ]
+    uncompared = sum(pair.get("continuing_skip_success_uncompared", 0) for pair in transitions)
+    if success_changes or uncompared:
+        lines.extend(
+            [
+                "",
+                "## Success changes in continuously skipped tests",
+                "",
+                f"Showing {min(20, len(success_changes))} of {len(success_changes)} count changes, latest interval first.",
+            ]
+        )
+        if uncompared:
+            lines.append(
+                f"Missing success data prevented {uncompared} identity-interval comparisons."
+            )
+        if success_changes:
+            lines.extend(
+                [
+                    "",
+                    "| Interval | Parent | Test | Success callbacks |",
+                    "| --- | --- | --- | --- |",
+                ]
+            )
+            for interval, row in success_changes[:20]:
+                lines.append(
+                    f"| {interval['from_run']} → {interval['to_run']} | <code>{safe(row['parent_test'])}</code> | <code>{safe(row['test'])}</code> | {row['previous_successes']} → {row['current_successes']} |"
+                )
     ended = report.get("ended_skip_streaks", [])
     if ended:
         lines.extend(

@@ -880,6 +880,41 @@ class ComparisonTests(unittest.TestCase):
         self.assertLess(section.index("B2 → B3"), section.index("B1 → B2"))
         self.assertIn("a &lt;part&gt;", section)
 
+    def test_continuing_skip_successes_require_two_measured_endpoints(self):
+        from embodied_agent.ci_comparison import compare_many, render_comparison
+
+        paths = self.baselines(times=(1, 2, 3, 4))
+        self.write(self.after, {"a": 1})
+        for path, count in zip([*paths, self.after], [None, 0, 3, 3, 0], strict=True):
+            data = json.loads(path.read_text())
+            data.update(
+                skipped=[{"parent_test": "a", "test": "<child>", "reason": "waiting"}],
+                policy={"max_skips": 1, "issues": []},
+            )
+            if count is not None:
+                data["successful_subtests"] = [
+                    {"parent_test": "a", "test": "sibling", "count": 1},
+                    *([{"parent_test": "a", "test": "<child>", "count": count}] if count else []),
+                ]
+            path.write_text(json.dumps(data))
+        report = compare_many(paths, self.after)
+        intervals = report["membership_transitions"]
+        self.assertEqual(
+            [row["continuing_skip_success_uncompared"] for row in intervals], [1, 0, 0, 0]
+        )
+        changes = [row["continuing_skip_success_changes"] for row in intervals]
+        self.assertEqual([len(rows) for rows in changes], [0, 1, 0, 1])
+        self.assertEqual(
+            [(r["previous_successes"], r["current_successes"]) for rows in changes for r in rows],
+            [(0, 3), (3, 0)],
+        )
+        section = render_comparison(report).split(
+            "## Success changes in continuously skipped tests"
+        )[1]
+        self.assertIn("1 identity-interval comparisons", section)
+        self.assertIn("&lt;child&gt;", section)
+        self.assertLess(section.index("B4 → current"), section.index("B2 → B3"))
+
     def test_success_callback_report_validation(self):
         from embodied_agent.ci_report_validation import validate_report
 
