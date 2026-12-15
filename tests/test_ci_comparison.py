@@ -999,6 +999,40 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(len(last["removed_events"]), 2)
         self.assertIn("Selected subtest traceback changes", render_comparison(report))
 
+    def test_traceback_reappearance_is_separate_from_repeated_events(self):
+        from embodied_agent.ci_comparison import compare_many, render_comparison
+
+        paths = self.baselines()
+        self.write(self.after, {"a": 2})
+        event = {"parent_test": "a", "test": "child", "traceback": "fixture"}
+        for path, errors, failures in zip(
+            [*paths, self.after], [2, 1, 0, 1], [0, 0, 1, 0], strict=True
+        ):
+            data = json.loads(path.read_text())
+            data.update(
+                errors=[event] * errors,
+                failures=[event] * failures,
+                successful=False,
+                unittest_successful=False,
+            )
+            path.write_text(json.dumps(data))
+        report = compare_many(paths, self.after, trace_subtest=("a", "child"))
+        recurring, isolated = report["subtest_history"]["traceback_histories"]
+        self.assertEqual(
+            (recurring["category"], recurring["total_events"], recurring["observed_runs"]),
+            ("errors", 4, 3),
+        )
+        self.assertEqual(
+            recurring["spans"],
+            [
+                {"first_run": "B1", "last_run": "B2", "runs": 2},
+                {"first_run": "current", "last_run": "current", "runs": 1},
+            ],
+        )
+        self.assertEqual(isolated["category"], "failures")
+        self.assertEqual(isolated["spans"], [{"first_run": "B3", "last_run": "B3", "runs": 1}])
+        self.assertIn("B1–B2 (2)", render_comparison(report))
+
     def test_success_callback_report_validation(self):
         from embodied_agent.ci_report_validation import validate_report
 

@@ -265,6 +265,44 @@ def skip_streak_results(histories, current_states, current_report, negatives, su
     return active, ended
 
 
+def traceback_histories(rows):
+    summaries = {}
+    previous = set()
+    for row in rows:
+        observed = set()
+        for event in row["failure_events"]:
+            key = (event["category"], event["traceback_sha256"])
+            observed.add(key)
+            if key not in summaries:
+                summaries[key] = {
+                    "category": key[0],
+                    "traceback_sha256": key[1],
+                    "total_events": 0,
+                    "observed_runs": 0,
+                    "spans": [],
+                }
+            summary = summaries[key]
+            if key not in previous:
+                summary["spans"].append(
+                    {"first_run": row["run"], "last_run": row["run"], "runs": 0}
+                )
+            span = summary["spans"][-1]
+            span["last_run"] = row["run"]
+            span["runs"] += 1
+            summary["observed_runs"] += 1
+            summary["total_events"] += event["count"]
+        previous = observed
+    return sorted(
+        summaries.values(),
+        key=lambda item: (
+            -len(item["spans"]),
+            -item["observed_runs"],
+            item["category"],
+            item["traceback_sha256"],
+        ),
+    )
+
+
 def run_history(reports, states, trace_subtest=None):
     transitions = membership_transitions(states)
     skips = [skip_records(report) for report in reports]
@@ -427,6 +465,7 @@ def run_history(reports, states, trace_subtest=None):
             "test": test,
             "runs": rows,
             "failure_event_changes": changes,
+            "traceback_histories": traceback_histories(rows),
         }
     return result
 
@@ -1150,6 +1189,27 @@ def render_comparison(report):
             lines.append(
                 f"| {row['run']} | {'yes' if row['parent_timed'] else 'no'} | {row['parent_outcome'] or 'absent'} | {row['skips']} | {passed} | {row['failures']} | {row['errors']} | <code>{safe(reasons)}</code> |"
             )
+        traces = history.get("traceback_histories", [])
+        if traces:
+            lines.extend(
+                [
+                    "",
+                    "### Traceback observation periods",
+                    "",
+                    f"Showing {min(20, len(traces))} of {len(traces)} tracebacks, most separate periods first.",
+                    "",
+                    "| Category | SHA-256 prefix | Events | Observed runs | Consecutive periods (runs) |",
+                    "| --- | --- | ---: | ---: | --- |",
+                ]
+            )
+            for trace in traces[:20]:
+                periods = ", ".join(
+                    f"{span['first_run']}–{span['last_run']} ({span['runs']})"
+                    for span in trace["spans"]
+                )
+                lines.append(
+                    f"| {trace['category']} | <code>{trace['traceback_sha256'][:12]}</code> | {trace['total_events']} | {trace['observed_runs']} | {periods} |"
+                )
         changes = history.get("failure_event_changes", [])
         if changes:
             lines.extend(["", "### Selected subtest traceback changes", ""])
