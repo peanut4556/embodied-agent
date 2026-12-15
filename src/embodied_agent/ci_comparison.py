@@ -392,12 +392,27 @@ def run_history(reports, states, trace_subtest=None):
     if trace_subtest is not None:
         parent, test = trace_subtest
         rows = []
+        changes = []
+        previous_events = Counter()
         for index, report in enumerate(reports):
             reasons = histories[index].get((parent, test), {})
             passed = success_counts[index]
+            run = "current" if index == current else f"B{index + 1}"
+            matching = Counter(event for event in events[index].get(parent, ()) if event[1] == test)
+            if index and previous_events != matching:
+                changes.append(
+                    {
+                        "from_run": rows[-1]["run"],
+                        "to_run": run,
+                        "added_events": event_delta(matching - previous_events),
+                        "removed_events": event_delta(previous_events - matching),
+                    }
+                )
+            previous_events = matching
             rows.append(
                 {
-                    "run": "current" if index == current else f"B{index + 1}",
+                    "run": run,
+                    "failure_events": event_delta(matching),
                     "parent_timed": any(row["test"] == parent for row in report["test_timings"]),
                     "parent_outcome": states[index].get(parent),
                     "skip_reasons": reasons,
@@ -407,7 +422,12 @@ def run_history(reports, states, trace_subtest=None):
                     "errors": negative_counts[index][parent, test, "errors"],
                 }
             )
-        result["subtest_history"] = {"parent_test": parent, "test": test, "runs": rows}
+        result["subtest_history"] = {
+            "parent_test": parent,
+            "test": test,
+            "runs": rows,
+            "failure_event_changes": changes,
+        }
     return result
 
 
@@ -1130,6 +1150,13 @@ def render_comparison(report):
             lines.append(
                 f"| {row['run']} | {'yes' if row['parent_timed'] else 'no'} | {row['parent_outcome'] or 'absent'} | {row['skips']} | {passed} | {row['failures']} | {row['errors']} | <code>{safe(reasons)}</code> |"
             )
+        changes = history.get("failure_event_changes", [])
+        if changes:
+            lines.extend(["", "### Selected subtest traceback changes", ""])
+            for change in changes:
+                lines.extend(
+                    [f"- {change['from_run']} → {change['to_run']}", *event_excerpt(change)]
+                )
     return "\n".join(lines)
 
 

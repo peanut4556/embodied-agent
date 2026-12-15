@@ -968,6 +968,37 @@ class ComparisonTests(unittest.TestCase):
             self.assertIn("&lt;child&gt;", (output / "comparison.md").read_text())
         self.assertNotIn("subtest_history", compare(paths[0], self.after))
 
+    def test_subtest_history_tracks_trace_replacement_repetition_and_disappearance(self):
+        import hashlib
+
+        from embodied_agent.ci_comparison import compare_many, render_comparison
+
+        paths = self.baselines()
+        self.write(self.after, {"a": 1})
+        for path, traces in zip(
+            [*paths, self.after], [["old", "old"], ["old", "new"], ["new", "old"], []], strict=True
+        ):
+            data = json.loads(path.read_text())
+            data["errors"] = [
+                {"test": "child", "parent_test": "a", "traceback": trace} for trace in traces
+            ]
+            data["errors"].append({"test": "sibling", "parent_test": "a", "traceback": "other"})
+            data.update(successful=False, unittest_successful=False)
+            path.write_text(json.dumps(data))
+        report = compare_many(paths, self.after, trace_subtest=("a", "child"))
+        history = report["subtest_history"]
+        self.assertEqual(history["runs"][0]["failure_events"][0]["count"], 2)
+        first, last = history["failure_event_changes"]
+        self.assertEqual((first["from_run"], first["to_run"]), ("B1", "B2"))
+        self.assertEqual(
+            first["added_events"][0]["traceback_sha256"], hashlib.sha256(b"new").hexdigest()
+        )
+        self.assertEqual(first["removed_events"][0]["count"], 1)
+        self.assertEqual((last["from_run"], last["to_run"]), ("B3", "current"))
+        self.assertEqual(last["added_events"], [])
+        self.assertEqual(len(last["removed_events"]), 2)
+        self.assertIn("Selected subtest traceback changes", render_comparison(report))
+
     def test_success_callback_report_validation(self):
         from embodied_agent.ci_report_validation import validate_report
 
