@@ -265,6 +265,20 @@ def skip_streak_results(histories, current_states, current_report, negatives, su
     return active, ended
 
 
+def subtest_window_evidence(rows):
+    return {
+        "first_run": rows[0]["run"],
+        "last_run": rows[-1]["run"],
+        "runs": len(rows),
+        "observed_successes": sum(item["successes"] or 0 for item in rows),
+        "unknown_success_runs": sum(item["successes"] is None for item in rows),
+        "skips": sum(item["skips"] for item in rows),
+        "failures": sum(item["failures"] for item in rows),
+        "errors": sum(item["errors"] for item in rows),
+        "untimed_parent_runs": sum(not item["parent_timed"] for item in rows),
+    }
+
+
 def traceback_histories(rows):
     summaries = {}
     last_seen = {}
@@ -288,15 +302,7 @@ def traceback_histories(rows):
                     {
                         "previous_observation": rows[prior]["run"],
                         "next_observation": row["run"],
-                        "first_run": gap[0]["run"],
-                        "last_run": gap[-1]["run"],
-                        "runs": len(gap),
-                        "observed_successes": sum(item["successes"] or 0 for item in gap),
-                        "unknown_success_runs": sum(item["successes"] is None for item in gap),
-                        "skips": sum(item["skips"] for item in gap),
-                        "failures": sum(item["failures"] for item in gap),
-                        "errors": sum(item["errors"] for item in gap),
-                        "untimed_parent_runs": sum(not item["parent_timed"] for item in gap),
+                        **subtest_window_evidence(gap),
                     }
                 )
             if prior is None or prior + 1 < index:
@@ -309,6 +315,12 @@ def traceback_histories(rows):
             summary["observed_runs"] += 1
             summary["total_events"] += event["count"]
             last_seen[key] = index
+    for key, summary in summaries.items():
+        last = last_seen[key]
+        following = rows[last + 1 :]
+        summary["last_observed_run"] = rows[last]["run"]
+        summary["observed_in_current"] = not following
+        summary["following_evidence"] = subtest_window_evidence(following) if following else None
     return sorted(
         summaries.values(),
         key=lambda item: (
@@ -1226,6 +1238,24 @@ def render_comparison(report):
                 )
                 lines.append(
                     f"| {trace['category']} | <code>{trace['traceback_sha256'][:12]}</code> | {trace['total_events']} | {trace['observed_runs']} | {periods} |"
+                )
+        ended = [trace for trace in traces if trace.get("following_evidence")]
+        if ended:
+            lines.extend(
+                [
+                    "",
+                    "### Evidence after the last traceback observation",
+                    "",
+                    f"Showing {min(20, len(ended))} of {len(ended)} tracebacks absent in the current run.",
+                    "",
+                    "| Category / SHA-256 prefix | Last observed | Following runs | Observed successes | Runs missing success data | Skips | Failures | Errors | Runs without parent timing |",
+                    "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+                ]
+            )
+            for trace in ended[:20]:
+                after = trace["following_evidence"]
+                lines.append(
+                    f"| {trace['category']} <code>{trace['traceback_sha256'][:12]}</code> | {trace['last_observed_run']} | {after['runs']} | {after['observed_successes']} | {after['unknown_success_runs']} | {after['skips']} | {after['failures']} | {after['errors']} | {after['untimed_parent_runs']} |"
                 )
         gaps = [(trace, gap) for trace in traces for gap in trace.get("gaps", [])]
         if gaps:
