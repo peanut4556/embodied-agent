@@ -111,11 +111,16 @@ def failure_events(report):
     return events
 
 
-def current_traceback_arrivals(events):
-    counts = Counter((parent, *event) for parent, rows in events[-1].items() for event in rows)
-    for parent, rows in events[-2].items():
+def exclusive_traceback_counts(source, other):
+    counts = Counter((parent, *event) for parent, rows in source.items() for event in rows)
+    for parent, rows in other.items():
         for event in rows:
             counts.pop((parent, *event), None)
+    return counts
+
+
+def current_traceback_arrivals(events):
+    counts = exclusive_traceback_counts(events[-1], events[-2])
     last_seen = {}
     for index, baseline in enumerate(events[:-2], start=1):
         for parent, rows in baseline.items():
@@ -141,6 +146,42 @@ def current_traceback_arrivals(events):
         key=lambda row: (
             row["last_baseline_run"] is not None,
             -row["current_count"],
+            row["parent_test"],
+            row["test"],
+            row["category"],
+            row["traceback_sha256"],
+        ),
+    )
+
+
+def traceback_departures(events, report, states, skips, successes, negatives):
+    timed = {row["test"] for row in report["test_timings"]}
+    departed = []
+    for (parent, category, test, trace), count in exclusive_traceback_counts(
+        events[-2], events[-1]
+    ).items():
+        key = (parent, test)
+        departed.append(
+            {
+                "parent_test": parent,
+                "test": test,
+                "category": category,
+                "traceback_sha256": traceback_digest(trace),
+                "previous_count": count,
+                "current_parent_outcome": states.get(parent),
+                "parent_timed": parent in timed,
+                "current_subtest_success_count": None
+                if successes is None
+                else successes.get(key, 0),
+                "current_skip_count": sum(skips.get(key, {}).values()),
+                "current_failure_count": negatives[parent, test, "failures"],
+                "current_error_count": negatives[parent, test, "errors"],
+            }
+        )
+    return sorted(
+        departed,
+        key=lambda row: (
+            -row["previous_count"],
             row["parent_test"],
             row["test"],
             row["category"],
@@ -499,6 +540,9 @@ def run_history(reports, states, trace_subtest=None):
     result = {
         "membership_transitions": transitions,
         "current_traceback_arrivals": current_traceback_arrivals(events),
+        "current_traceback_departures": traceback_departures(
+            events, reports[-1], states[-1], histories[-1], success_counts[-1], negative_counts[-1]
+        ),
         "current_failure_streaks": active,
         "current_recoveries": recovered,
         "current_skip_streaks": active_skips,
@@ -1263,6 +1307,24 @@ def render_comparison(report):
         for row in arrivals[:20]:
             lines.append(
                 f"| <code>{safe(row['parent_test'])}</code> | <code>{safe(row['test'])}</code> | {row['category']} | <code>{row['traceback_sha256'][:12]}</code> | {row['current_count']} | {row['last_baseline_run'] or 'first in window'} |"
+            )
+    departures = report.get("current_traceback_departures", [])
+    if departures:
+        lines.extend(
+            [
+                "",
+                "## Previous tracebacks absent in the current run",
+                "",
+                f"Showing {min(20, len(departures))} of {len(departures)} tracebacks, highest previous count first.",
+                "",
+                "| Parent | Test | Category / SHA-256 prefix | Previous events | Current parent outcome | Parent timed | Subtest successes | Skips | Failures | Errors |",
+                "| --- | --- | --- | ---: | --- | --- | ---: | ---: | ---: | ---: |",
+            ]
+        )
+        for row in departures[:20]:
+            successes = row["current_subtest_success_count"]
+            lines.append(
+                f"| <code>{safe(row['parent_test'])}</code> | <code>{safe(row['test'])}</code> | {row['category']} <code>{row['traceback_sha256'][:12]}</code> | {row['previous_count']} | {row['current_parent_outcome'] or 'absent'} | {'yes' if row['parent_timed'] else 'no'} | {successes if successes is not None else '?'} | {row['current_skip_count']} | {row['current_failure_count']} | {row['current_error_count']} |"
             )
     if history := report.get("subtest_history"):
         lines.extend(

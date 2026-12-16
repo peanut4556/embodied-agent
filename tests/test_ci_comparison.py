@@ -1214,6 +1214,51 @@ class ComparisonTests(unittest.TestCase):
         )
         self.assertEqual(matching["first_observed_run"], "current")
 
+    def test_disappearing_tracebacks_keep_exact_current_execution_evidence(self):
+        from embodied_agent.ci_comparison import render_comparison
+
+        self.write(self.before, {"a": 1, "b": 1})
+        self.write(self.after, {"a": 2})
+        old = json.loads(self.before.read_text())
+        event = {"parent_test": "a", "test": "<child>", "traceback": "old"}
+        old.update(
+            errors=[event, event, dict(event, traceback="ongoing"), dict(event, parent_test="b")],
+            successful=False,
+            unittest_successful=False,
+        )
+        self.before.write_text(json.dumps(old))
+        new = json.loads(self.after.read_text())
+        new.update(
+            errors=[dict(event, traceback="ongoing"), dict(event, test="sibling")],
+            failures=[event],
+            successful=False,
+            unittest_successful=False,
+            skipped=[{"parent_test": "a", "test": "<child>", "reason": "offline"}],
+            policy={"max_skips": 1, "issues": []},
+            successful_subtests=[{"parent_test": "a", "test": "<child>", "count": 3}],
+        )
+        self.after.write_text(json.dumps(new))
+        report = compare(self.before, self.after)
+        mixed, missing = report["current_traceback_departures"]
+        self.assertEqual(
+            (
+                mixed["previous_count"],
+                mixed["current_subtest_success_count"],
+                mixed["current_skip_count"],
+                mixed["current_failure_count"],
+                mixed["current_error_count"],
+            ),
+            (2, 3, 1, 1, 1),
+        )
+        self.assertFalse(missing["parent_timed"])
+        self.assertIsNone(missing["current_parent_outcome"])
+        self.assertEqual(missing["current_subtest_success_count"], 0)
+        self.assertIn("Previous tracebacks absent in the current run", render_comparison(report))
+        del new["successful_subtests"]
+        self.after.write_text(json.dumps(new))
+        legacy = compare(self.before, self.after)["current_traceback_departures"]
+        self.assertTrue(all(row["current_subtest_success_count"] is None for row in legacy))
+
     def test_success_callback_report_validation(self):
         from embodied_agent.ci_report_validation import validate_report
 
