@@ -1176,6 +1176,44 @@ class ComparisonTests(unittest.TestCase):
         )
         self.assertIn("current | 4 | B3 | 3 | 1 | 1 | 0 | 1 | 0", render_comparison(result))
 
+    def test_arrivals_find_new_and_returning_traces_without_selecting_a_test(self):
+        from embodied_agent.ci_comparison import compare_many, render_comparison
+
+        paths = self.baselines()
+        self.write(self.after, {"a": 5})
+        for path, traces in zip(
+            [*paths, self.after],
+            [["return"], ["return"], ["ongoing"], ["ongoing", "ongoing", "return", "new", "new"]],
+            strict=True,
+        ):
+            data = json.loads(path.read_text())
+            data.update(
+                successful=False,
+                unittest_successful=False,
+                errors=[
+                    {"parent_test": "a", "test": "<child>", "traceback": trace} for trace in traces
+                ],
+            )
+            path.write_text(json.dumps(data))
+        report = compare_many(paths, self.after)
+        first, returning = report["current_traceback_arrivals"]
+        self.assertEqual((first["current_count"], first["last_baseline_run"]), (2, None))
+        self.assertEqual((returning["current_count"], returning["last_baseline_run"]), (1, "B2"))
+        self.assertIn("&lt;child&gt;", render_comparison(report))
+        single = compare(paths[-1], self.after)
+        self.assertTrue(
+            all(row["last_baseline_run"] is None for row in single["current_traceback_arrivals"])
+        )
+        selected = compare_many(
+            paths, self.after, trace_subtest=(first["parent_test"], first["test"])
+        )
+        matching = next(
+            row
+            for row in selected["subtest_history"]["traceback_histories"]
+            if row["traceback_sha256"] == first["traceback_sha256"]
+        )
+        self.assertEqual(matching["first_observed_run"], "current")
+
     def test_success_callback_report_validation(self):
         from embodied_agent.ci_report_validation import validate_report
 

@@ -111,6 +111,48 @@ def failure_events(report):
     return events
 
 
+def current_traceback_arrivals(events):
+    counts = Counter((parent, *event) for parent, rows in events[-1].items() for event in rows)
+    for parent, rows in events[-2].items():
+        for event in rows:
+            counts.pop((parent, *event), None)
+    last_seen = {}
+    for index, baseline in enumerate(events[:-2], start=1):
+        for parent, rows in baseline.items():
+            for event in rows:
+                key = (parent, *event)
+                if key in counts:
+                    last_seen[key] = f"B{index}"
+    arrivals = []
+    for key, count in counts.items():
+        parent, category, test, trace = key
+        arrivals.append(
+            {
+                "parent_test": parent,
+                "test": test,
+                "category": category,
+                "traceback_sha256": traceback_digest(trace),
+                "current_count": count,
+                "last_baseline_run": last_seen.get(key),
+            }
+        )
+    return sorted(
+        arrivals,
+        key=lambda row: (
+            row["last_baseline_run"] is not None,
+            -row["current_count"],
+            row["parent_test"],
+            row["test"],
+            row["category"],
+            row["traceback_sha256"],
+        ),
+    )
+
+
+def traceback_digest(trace):
+    return hashlib.sha256(trace.encode("utf-8", errors="surrogatepass")).hexdigest()
+
+
 def summarize_failure_events(events):
     return {
         identity: {
@@ -132,9 +174,7 @@ def event_delta(counts):
         {
             "category": category,
             "test": test,
-            "traceback_sha256": hashlib.sha256(
-                trace.encode("utf-8", errors="surrogatepass")
-            ).hexdigest(),
+            "traceback_sha256": traceback_digest(trace),
             "count": count,
         }
         for (category, test, trace), count in sorted(counts.items())
@@ -458,6 +498,7 @@ def run_history(reports, states, trace_subtest=None):
     )
     result = {
         "membership_transitions": transitions,
+        "current_traceback_arrivals": current_traceback_arrivals(events),
         "current_failure_streaks": active,
         "current_recoveries": recovered,
         "current_skip_streaks": active_skips,
@@ -1206,6 +1247,23 @@ def render_comparison(report):
             "",
         ]
     )
+    arrivals = report.get("current_traceback_arrivals", [])
+    if arrivals:
+        lines.extend(
+            [
+                "",
+                "## Current tracebacks absent in the previous run",
+                "",
+                f"Showing {min(20, len(arrivals))} of {len(arrivals)} tracebacks. Use the parent and test IDs with <code>--trace-subtest</code>.",
+                "",
+                "| Parent | Test | Category | SHA-256 prefix | Current events | Last baseline observation |",
+                "| --- | --- | --- | --- | ---: | --- |",
+            ]
+        )
+        for row in arrivals[:20]:
+            lines.append(
+                f"| <code>{safe(row['parent_test'])}</code> | <code>{safe(row['test'])}</code> | {row['category']} | <code>{row['traceback_sha256'][:12]}</code> | {row['current_count']} | {row['last_baseline_run'] or 'first in window'} |"
+            )
     if history := report.get("subtest_history"):
         lines.extend(
             [
