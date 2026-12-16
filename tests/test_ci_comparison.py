@@ -1130,6 +1130,52 @@ class ComparisonTests(unittest.TestCase):
         self.assertIsNone(active["following_evidence"])
         self.assertIn("B1 | 3 | 2 | 1 | 1 | 0 | 1 | 1", render_comparison(result))
 
+    def test_first_trace_observation_excludes_its_own_run_and_siblings(self):
+        from embodied_agent.ci_comparison import compare_many, render_comparison
+
+        paths = self.baselines(times=(1, 2, 3, 4))
+        self.write(self.after, {"a": 5})
+        event = {"parent_test": "a", "test": "child", "traceback": "baseline error"}
+        for i, path in enumerate([*paths, self.after]):
+            data = json.loads(path.read_text())
+            if i in (0, 4):
+                data.update(
+                    errors=[dict(event, traceback=str(i))],
+                    successful=False,
+                    unittest_successful=False,
+                )
+            if i in (1, 2, 3, 4):
+                data["successful_subtests"] = [
+                    {"parent_test": "a", "test": "child" if i != 3 else "sibling", "count": i}
+                ]
+            if i == 3:
+                data.update(
+                    skipped=[{"parent_test": "a", "test": "child", "reason": "offline"}],
+                    policy={"max_skips": 1, "issues": []},
+                )
+            path.write_text(json.dumps(data))
+        result = compare_many(paths, self.after, trace_subtest=("a", "child"))
+        traces = {
+            t["first_observed_run"]: t for t in result["subtest_history"]["traceback_histories"]
+        }
+        self.assertIsNone(traces["B1"]["preceding_evidence"])
+        self.assertEqual(
+            traces["current"]["preceding_evidence"],
+            {
+                "first_run": "B1",
+                "last_run": "B4",
+                "runs": 4,
+                "last_observed_success_run": "B3",
+                "observed_successes": 3,
+                "unknown_success_runs": 1,
+                "skips": 1,
+                "errors": 1,
+                "failures": 0,
+                "untimed_parent_runs": 0,
+            },
+        )
+        self.assertIn("current | 4 | B3 | 3 | 1 | 1 | 0 | 1 | 0", render_comparison(result))
+
     def test_success_callback_report_validation(self):
         from embodied_agent.ci_report_validation import validate_report
 

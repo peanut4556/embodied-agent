@@ -286,7 +286,15 @@ def traceback_histories(rows):
         for event in row["failure_events"]:
             key = (event["category"], event["traceback_sha256"])
             if key not in summaries:
+                earlier = rows[:index]
+                preceding = subtest_window_evidence(earlier) if earlier else None
+                if preceding:
+                    preceding["last_observed_success_run"] = next(
+                        (item["run"] for item in reversed(earlier) if item["successes"]), None
+                    )
                 summaries[key] = {
+                    "first_observed_run": row["run"],
+                    "preceding_evidence": preceding,
                     "category": key[0],
                     "traceback_sha256": key[1],
                     "total_events": 0,
@@ -1238,6 +1246,24 @@ def render_comparison(report):
                 )
                 lines.append(
                     f"| {trace['category']} | <code>{trace['traceback_sha256'][:12]}</code> | {trace['total_events']} | {trace['observed_runs']} | {periods} |"
+                )
+        introduced = [trace for trace in traces if trace.get("preceding_evidence")]
+        if introduced:
+            lines.extend(
+                [
+                    "",
+                    "### Evidence before the first traceback observation",
+                    "",
+                    f"Showing {min(20, len(introduced))} of {len(introduced)} tracebacks with earlier runs in the window.",
+                    "",
+                    "| Category / SHA-256 prefix | First observed | Prior runs | Last observed success | Observed successes | Runs missing success data | Skips | Failures | Errors | Runs without parent timing |",
+                    "| --- | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+                ]
+            )
+            for trace in introduced[:20]:
+                before = trace["preceding_evidence"]
+                lines.append(
+                    f"| {trace['category']} <code>{trace['traceback_sha256'][:12]}</code> | {trace['first_observed_run']} | {before['runs']} | {before['last_observed_success_run'] or 'none observed'} | {before['observed_successes']} | {before['unknown_success_runs']} | {before['skips']} | {before['failures']} | {before['errors']} | {before['untimed_parent_runs']} |"
                 )
         ended = [trace for trace in traces if trace.get("following_evidence")]
         if ended:
