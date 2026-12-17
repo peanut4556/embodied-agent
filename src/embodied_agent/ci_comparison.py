@@ -111,16 +111,42 @@ def failure_events(report):
     return events
 
 
-def exclusive_traceback_counts(source, other):
-    counts = Counter((parent, *event) for parent, rows in source.items() for event in rows)
-    for parent, rows in other.items():
-        for event in rows:
-            counts.pop((parent, *event), None)
-    return counts
+def traceback_counts(events):
+    return Counter((parent, *event) for parent, rows in events.items() for event in rows)
 
 
-def current_traceback_arrivals(events):
-    counts = exclusive_traceback_counts(events[-1], events[-2])
+def continuing_traceback_changes(previous, current):
+    changes = []
+    for key in previous.keys() & current.keys():
+        delta = current[key] - previous[key]
+        if delta:
+            parent, category, test, trace = key
+            changes.append(
+                {
+                    "parent_test": parent,
+                    "test": test,
+                    "category": category,
+                    "traceback_sha256": traceback_digest(trace),
+                    "previous_count": previous[key],
+                    "current_count": current[key],
+                    "delta": delta,
+                }
+            )
+    return sorted(
+        changes,
+        key=lambda row: (
+            row["delta"] < 0,
+            -abs(row["delta"]),
+            row["parent_test"],
+            row["test"],
+            row["category"],
+            row["traceback_sha256"],
+        ),
+    )
+
+
+def current_traceback_arrivals(events, previous, current):
+    counts = {key: current[key] for key in current.keys() - previous.keys()}
     last_seen = {}
     for index, baseline in enumerate(events[:-2], start=1):
         for parent, rows in baseline.items():
@@ -154,12 +180,12 @@ def current_traceback_arrivals(events):
     )
 
 
-def traceback_departures(events, report, states, skips, successes, negatives):
+def traceback_departures(previous, current, report, states, skips, successes, negatives):
     timed = {row["test"] for row in report["test_timings"]}
     departed = []
-    for (parent, category, test, trace), count in exclusive_traceback_counts(
-        events[-2], events[-1]
-    ).items():
+    for event in previous.keys() - current.keys():
+        parent, category, test, trace = event
+        count = previous[event]
         key = (parent, test)
         departed.append(
             {
@@ -537,11 +563,23 @@ def run_history(reports, states, trace_subtest=None):
     active_skips, ended_skips = skip_streak_results(
         histories, states[-1], reports[-1], negative_counts[-1], success_counts[-1]
     )
+    prior_counts, latest_counts = map(traceback_counts, events[-2:])
     result = {
         "membership_transitions": transitions,
-        "current_traceback_arrivals": current_traceback_arrivals(events),
+        "current_traceback_arrivals": current_traceback_arrivals(
+            events, prior_counts, latest_counts
+        ),
+        "continuing_traceback_count_changes": continuing_traceback_changes(
+            prior_counts, latest_counts
+        ),
         "current_traceback_departures": traceback_departures(
-            events, reports[-1], states[-1], histories[-1], success_counts[-1], negative_counts[-1]
+            prior_counts,
+            latest_counts,
+            reports[-1],
+            states[-1],
+            histories[-1],
+            success_counts[-1],
+            negative_counts[-1],
         ),
         "current_failure_streaks": active,
         "current_recoveries": recovered,
@@ -1307,6 +1345,25 @@ def render_comparison(report):
         for row in arrivals[:20]:
             lines.append(
                 f"| <code>{safe(row['parent_test'])}</code> | <code>{safe(row['test'])}</code> | {row['category']} | <code>{row['traceback_sha256'][:12]}</code> | {row['current_count']} | {row['last_baseline_run'] or 'first in window'} |"
+            )
+    changes = report.get("continuing_traceback_count_changes", [])
+    if changes:
+        added = sum(max(0, row["delta"]) for row in changes)
+        removed = sum(max(0, -row["delta"]) for row in changes)
+        lines.extend(
+            [
+                "",
+                "## Count changes for continuing tracebacks",
+                "",
+                f"Across {len(changes)} changed tracebacks: {added} additional and {removed} fewer events. Showing {min(20, len(changes))} rows.",
+                "",
+                "| Parent | Test | Category / SHA-256 prefix | Previous | Current | Change |",
+                "| --- | --- | --- | ---: | ---: | ---: |",
+            ]
+        )
+        for row in changes[:20]:
+            lines.append(
+                f"| <code>{safe(row['parent_test'])}</code> | <code>{safe(row['test'])}</code> | {row['category']} <code>{row['traceback_sha256'][:12]}</code> | {row['previous_count']} | {row['current_count']} | {row['delta']:+d} |"
             )
     departures = report.get("current_traceback_departures", [])
     if departures:

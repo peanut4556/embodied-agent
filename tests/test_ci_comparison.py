@@ -1259,6 +1259,36 @@ class ComparisonTests(unittest.TestCase):
         legacy = compare(self.before, self.after)["current_traceback_departures"]
         self.assertTrue(all(row["current_subtest_success_count"] is None for row in legacy))
 
+    def test_continuing_traceback_changes_do_not_cancel_or_mix_identities(self):
+        from embodied_agent.ci_comparison import render_comparison
+
+        for path, counts, extra in [
+            (self.before, [1, 4, 2], "gone"),
+            (self.after, [4, 1, 2], "new"),
+        ]:
+            self.write(path, {"a": 1, "b": 1})
+            data = json.loads(path.read_text())
+            data["errors"] = [
+                {"parent_test": parent, "test": child, "traceback": "shared"}
+                for (parent, child), count in zip(
+                    [("a", "<part>"), ("b", "<part>"), ("a", "stable")], counts, strict=True
+                )
+                for _ in range(count)
+            ]
+            data["errors"].append({"parent_test": "a", "test": "stable", "traceback": extra})
+            data.update(successful=False, unittest_successful=False)
+            path.write_text(json.dumps(data))
+        result = compare(self.before, self.after)
+        up, down = result["continuing_traceback_count_changes"]
+        self.assertEqual(
+            (up["parent_test"], up["previous_count"], up["current_count"], up["delta"]),
+            ("a", 1, 4, 3),
+        )
+        self.assertEqual((down["parent_test"], down["delta"]), ("b", -3))
+        self.assertEqual(len(result["current_traceback_arrivals"]), 1)
+        self.assertEqual(len(result["current_traceback_departures"]), 1)
+        self.assertIn("3 additional and 3 fewer events", render_comparison(result))
+
     def test_success_callback_report_validation(self):
         from embodied_agent.ci_report_validation import validate_report
 
