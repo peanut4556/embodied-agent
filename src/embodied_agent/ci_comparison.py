@@ -134,27 +134,36 @@ def traceback_event_balance(previous, current, seen):
     }
 
 
-def traceback_counts_by_module(counts):
+def traceback_counts_by_parent(counts):
     grouped = {}
     for key, count in counts.items():
         parent = key[0]
-        grouped.setdefault(module_name(parent), Counter())[key] = count
+        grouped.setdefault(parent, Counter())[key] = count
     return grouped
 
 
 def module_traceback_balances(previous, current, seen):
-    rows = []
-    for module in previous.keys() | current.keys():
+    totals = {}
+    parents = {}
+    for parent in sorted(previous.keys() | current.keys()):
         balance = traceback_event_balance(
-            previous.get(module, Counter()), current.get(module, Counter()), seen
+            previous.get(parent, Counter()), current.get(parent, Counter()), seen
         )
-        added = (
+        balance["added_events"] = (
             balance["first_seen_events"]
             + balance["returning_events"]
             + balance["continuing_increase"]
         )
-        removed = balance["departed_events"] + balance["continuing_decrease"]
-        rows.append({"module": module, **balance, "added_events": added, "removed_events": removed})
+        balance["removed_events"] = balance["departed_events"] + balance["continuing_decrease"]
+        module = module_name(parent)
+        totals.setdefault(module, Counter()).update(balance)
+        parents.setdefault(module, []).append({"parent_test": parent, **balance})
+    rows = []
+    for module, total in totals.items():
+        contributors = sorted(
+            parents[module], key=lambda row: -(row["added_events"] + row["removed_events"])
+        )
+        rows.append({"module": module, **total, "parent_balances": contributors})
     return sorted(
         rows, key=lambda row: (-(row["added_events"] + row["removed_events"]), row["module"])
     )
@@ -609,15 +618,15 @@ def run_history(reports, states, trace_subtest=None):
         histories, states[-1], reports[-1], negative_counts[-1], success_counts[-1]
     )
     counts_by_run = [traceback_counts(rows) for rows in events]
-    previous_modules = traceback_counts_by_module(counts_by_run[0])
+    previous_parents = traceback_counts_by_parent(counts_by_run[0])
     seen = set(counts_by_run[0])
     for interval, (previous, latest) in zip(transitions, pairwise(counts_by_run), strict=True):
         interval["traceback_event_balance"] = traceback_event_balance(previous, latest, seen)
-        current_modules = traceback_counts_by_module(latest)
+        current_parents = traceback_counts_by_parent(latest)
         interval["module_traceback_balances"] = module_traceback_balances(
-            previous_modules, current_modules, seen
+            previous_parents, current_parents, seen
         )
-        previous_modules = current_modules
+        previous_parents = current_parents
         seen.update(latest)
     prior_counts, latest_counts = counts_by_run[-2:]
     result = {
@@ -1426,6 +1435,28 @@ def render_comparison(report):
             lines.append(
                 f"| {pair['from_run']} → {pair['to_run']} | <code>{safe(row['module'])}</code> | {row['previous_events']} | {row['added_events']} | {row['removed_events']} | {row['current_events']} | {row['net_change']:+d} |"
             )
+        contributors = [
+            (pair, module, parent)
+            for pair, module in module_changes
+            for parent in module.get("parent_balances", [])
+            if parent["added_events"] or parent["removed_events"]
+        ]
+        if contributors:
+            lines.extend(
+                [
+                    "",
+                    "### Parent tests contributing to module changes",
+                    "",
+                    f"Showing {min(20, len(contributors))} of {len(contributors)} changed parent-test intervals in module order.",
+                    "",
+                    "| Interval | Module | Parent test | Previous | Added | Removed | Current | Net |",
+                    "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |",
+                ]
+            )
+            for pair, module, parent in contributors[:20]:
+                lines.append(
+                    f"| {pair['from_run']} → {pair['to_run']} | <code>{safe(module['module'])}</code> | <code>{safe(parent['parent_test'])}</code> | {parent['previous_events']} | {parent['added_events']} | {parent['removed_events']} | {parent['current_events']} | {parent['net_change']:+d} |"
+                )
     arrivals = report.get("current_traceback_arrivals", [])
     if arrivals:
         lines.extend(

@@ -1383,6 +1383,33 @@ class ComparisonTests(unittest.TestCase):
             render_comparison(report),
         )
 
+    def test_parent_changes_reconcile_when_module_net_is_zero(self):
+        from embodied_agent.ci_comparison import render_comparison
+
+        parents = ["vision.Case.test_a", "vision.Case.test_b", "vision.Case.test_stable"]
+        for path, counts in ((self.before, [1, 3, 1]), (self.after, [3, 1, 1])):
+            self.write(path, dict.fromkeys(parents, 1))
+            data = json.loads(path.read_text())
+            data.update(
+                successful=False,
+                unittest_successful=False,
+                errors=[
+                    {"test": "shared", "parent_test": parent, "traceback": "same"}
+                    for parent, count in zip(parents, counts, strict=True)
+                    for _ in range(count)
+                ],
+            )
+            path.write_text(json.dumps(data))
+        report = compare(self.before, self.after)
+        (module,) = report["membership_transitions"][0]["module_traceback_balances"]
+        rows = module["parent_balances"]
+        self.assertEqual([row["parent_test"] for row in rows], parents)
+        self.assertEqual([row["net_change"] for row in rows], [2, -2, 0])
+        for key, value in module.items():
+            if isinstance(value, int):
+                self.assertEqual(sum(row[key] for row in rows), value)
+        self.assertIn("Showing 2 of 2 changed parent-test intervals", render_comparison(report))
+
     def test_success_callback_report_validation(self):
         from embodied_agent.ci_report_validation import validate_report
 
