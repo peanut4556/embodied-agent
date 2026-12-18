@@ -1336,6 +1336,53 @@ class ComparisonTests(unittest.TestCase):
         ]
         self.assertEqual((single["first_seen_events"], single["returning_events"]), (3, 0))
 
+    def test_module_balances_reconcile_all_intervals_and_preserve_zero_net_churn(self):
+        from embodied_agent.ci_comparison import compare_many, render_comparison
+
+        parents = ["vision.grasp.Case.test_a", "control.Case.test_b", "legacy"]
+        paths = self.baselines()
+        for path, specs in zip(
+            [*paths, self.after],
+            [
+                [(0, "old"), (1, "again"), (2, "stable")],
+                [(0, "old"), (2, "stable")],
+                [(0, "old"), (0, "old"), (2, "stable")],
+                [(0, "new"), (1, "again"), (2, "stable")],
+            ],
+            strict=True,
+        ):
+            self.write(path, dict.fromkeys(parents, 1))
+            data = json.loads(path.read_text())
+            data.update(
+                successful=False,
+                unittest_successful=False,
+                errors=[
+                    {"parent_test": parents[index], "test": "shared.child", "traceback": trace}
+                    for index, trace in specs
+                ],
+            )
+            path.write_text(json.dumps(data))
+        report = compare_many(paths, self.after)
+        for interval in report["membership_transitions"]:
+            rows = interval["module_traceback_balances"]
+            for key, total in interval["traceback_event_balance"].items():
+                self.assertEqual(sum(row[key] for row in rows), total)
+        by_module = {row["module"]: row for row in rows}
+        self.assertEqual(by_module["control"]["returning_events"], 1)
+        self.assertEqual(by_module["(unclassified)"]["current_events"], 1)
+        self.assertEqual(
+            (
+                by_module["vision.grasp"]["added_events"],
+                by_module["vision.grasp"]["removed_events"],
+            ),
+            (1, 2),
+        )
+        self.assertEqual(interval["traceback_event_balance"]["net_change"], 0)
+        self.assertIn(
+            "B3 → current | <code>vision.grasp</code> | 2 | 1 | 2 | 1 | -1",
+            render_comparison(report),
+        )
+
     def test_success_callback_report_validation(self):
         from embodied_agent.ci_report_validation import validate_report
 

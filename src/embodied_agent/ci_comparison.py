@@ -134,6 +134,32 @@ def traceback_event_balance(previous, current, seen):
     }
 
 
+def traceback_counts_by_module(counts):
+    grouped = {}
+    for key, count in counts.items():
+        parent = key[0]
+        grouped.setdefault(module_name(parent), Counter())[key] = count
+    return grouped
+
+
+def module_traceback_balances(previous, current, seen):
+    rows = []
+    for module in previous.keys() | current.keys():
+        balance = traceback_event_balance(
+            previous.get(module, Counter()), current.get(module, Counter()), seen
+        )
+        added = (
+            balance["first_seen_events"]
+            + balance["returning_events"]
+            + balance["continuing_increase"]
+        )
+        removed = balance["departed_events"] + balance["continuing_decrease"]
+        rows.append({"module": module, **balance, "added_events": added, "removed_events": removed})
+    return sorted(
+        rows, key=lambda row: (-(row["added_events"] + row["removed_events"]), row["module"])
+    )
+
+
 def continuing_traceback_changes(previous, current):
     changes = []
     for key in previous.keys() & current.keys():
@@ -583,9 +609,15 @@ def run_history(reports, states, trace_subtest=None):
         histories, states[-1], reports[-1], negative_counts[-1], success_counts[-1]
     )
     counts_by_run = [traceback_counts(rows) for rows in events]
+    previous_modules = traceback_counts_by_module(counts_by_run[0])
     seen = set(counts_by_run[0])
     for interval, (previous, latest) in zip(transitions, pairwise(counts_by_run), strict=True):
         interval["traceback_event_balance"] = traceback_event_balance(previous, latest, seen)
+        current_modules = traceback_counts_by_module(latest)
+        interval["module_traceback_balances"] = module_traceback_balances(
+            previous_modules, current_modules, seen
+        )
+        previous_modules = current_modules
         seen.update(latest)
     prior_counts, latest_counts = counts_by_run[-2:]
     result = {
@@ -1371,6 +1403,28 @@ def render_comparison(report):
         for pair, row in balances:
             lines.append(
                 f"| {pair['from_run']} → {pair['to_run']} | {row['previous_events']} | {row['first_seen_events']} | {row['returning_events']} | {row['continuing_increase']} | {row['departed_events']} | {row['continuing_decrease']} | {row['current_events']} | {row['net_change']:+d} |"
+            )
+    module_changes = [
+        (pair, row)
+        for pair in reversed(transitions)
+        for row in pair.get("module_traceback_balances", [])
+        if row["added_events"] or row["removed_events"]
+    ]
+    if module_changes:
+        lines.extend(
+            [
+                "",
+                "## Traceback event changes by test module",
+                "",
+                f"Showing {min(20, len(module_changes))} of {len(module_changes)} changed module intervals, latest interval first.",
+                "",
+                "| Interval | Module | Previous | Added | Removed | Current | Net |",
+                "| --- | --- | ---: | ---: | ---: | ---: | ---: |",
+            ]
+        )
+        for pair, row in module_changes[:20]:
+            lines.append(
+                f"| {pair['from_run']} → {pair['to_run']} | <code>{safe(row['module'])}</code> | {row['previous_events']} | {row['added_events']} | {row['removed_events']} | {row['current_events']} | {row['net_change']:+d} |"
             )
     arrivals = report.get("current_traceback_arrivals", [])
     if arrivals:
