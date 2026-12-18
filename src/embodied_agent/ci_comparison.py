@@ -115,6 +115,25 @@ def traceback_counts(events):
     return Counter((parent, *event) for parent, rows in events.items() for event in rows)
 
 
+def traceback_event_balance(previous, current, seen):
+    arrivals = current.keys() - previous.keys()
+    increases = decreases = 0
+    for key in previous.keys() & current.keys():
+        delta = current[key] - previous[key]
+        increases += max(delta, 0)
+        decreases += max(-delta, 0)
+    return {
+        "previous_events": previous.total(),
+        "current_events": current.total(),
+        "first_seen_events": sum(current[key] for key in arrivals if key not in seen),
+        "returning_events": sum(current[key] for key in arrivals if key in seen),
+        "departed_events": sum(previous[key] for key in previous.keys() - current.keys()),
+        "continuing_increase": increases,
+        "continuing_decrease": decreases,
+        "net_change": current.total() - previous.total(),
+    }
+
+
 def continuing_traceback_changes(previous, current):
     changes = []
     for key in previous.keys() & current.keys():
@@ -563,7 +582,12 @@ def run_history(reports, states, trace_subtest=None):
     active_skips, ended_skips = skip_streak_results(
         histories, states[-1], reports[-1], negative_counts[-1], success_counts[-1]
     )
-    prior_counts, latest_counts = map(traceback_counts, events[-2:])
+    counts_by_run = [traceback_counts(rows) for rows in events]
+    seen = set(counts_by_run[0])
+    for interval, (previous, latest) in zip(transitions, pairwise(counts_by_run), strict=True):
+        interval["traceback_event_balance"] = traceback_event_balance(previous, latest, seen)
+        seen.update(latest)
+    prior_counts, latest_counts = counts_by_run[-2:]
     result = {
         "membership_transitions": transitions,
         "current_traceback_arrivals": current_traceback_arrivals(
@@ -1329,6 +1353,25 @@ def render_comparison(report):
             "",
         ]
     )
+    balances = [
+        (pair, pair["traceback_event_balance"])
+        for pair in transitions
+        if "traceback_event_balance" in pair
+    ]
+    if any(row["previous_events"] or row["current_events"] for _, row in balances):
+        lines.extend(
+            [
+                "",
+                "## Traceback event totals by run interval",
+                "",
+                "| Interval | Previous | First in window (+) | Returning (+) | Continuing increase (+) | Departed (−) | Continuing decrease (−) | Current | Net |",
+                "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+            ]
+        )
+        for pair, row in balances:
+            lines.append(
+                f"| {pair['from_run']} → {pair['to_run']} | {row['previous_events']} | {row['first_seen_events']} | {row['returning_events']} | {row['continuing_increase']} | {row['departed_events']} | {row['continuing_decrease']} | {row['current_events']} | {row['net_change']:+d} |"
+            )
     arrivals = report.get("current_traceback_arrivals", [])
     if arrivals:
         lines.extend(

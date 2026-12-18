@@ -1289,6 +1289,53 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(len(result["current_traceback_departures"]), 1)
         self.assertIn("3 additional and 3 fewer events", render_comparison(result))
 
+    def test_traceback_balances_reconcile_churn_in_multi_run_window(self):
+        from embodied_agent.ci_comparison import compare_many, render_comparison
+
+        paths = self.baselines()
+        self.write(self.after, {"a": 5})
+        for path, traces in zip(
+            [*paths, self.after],
+            [
+                ["return"],
+                [],
+                ["up", "down", "down", "gone", "gone", "gone"],
+                ["return", "new", "new", "up", "up", "down"],
+            ],
+            strict=True,
+        ):
+            data = json.loads(path.read_text())
+            data.update(
+                errors=[
+                    {"test": "child", "parent_test": "a", "traceback": trace} for trace in traces
+                ],
+                successful=not traces,
+                unittest_successful=not traces,
+            )
+            path.write_text(json.dumps(data))
+        report = compare_many(paths, self.after)
+        balances = [row["traceback_event_balance"] for row in report["membership_transitions"]]
+        self.assertEqual(
+            balances[-1],
+            {
+                "previous_events": 6,
+                "current_events": 6,
+                "first_seen_events": 2,
+                "returning_events": 1,
+                "continuing_increase": 1,
+                "departed_events": 3,
+                "continuing_decrease": 1,
+                "net_change": 0,
+            },
+        )
+        self.assertEqual(balances[0]["departed_events"], 1)
+        self.assertEqual(balances[1]["first_seen_events"], 6)
+        self.assertIn("B3 → current | 6 | 2 | 1 | 1 | 3 | 1 | 6 | +0", render_comparison(report))
+        single = compare(paths[-1], self.after)["membership_transitions"][0][
+            "traceback_event_balance"
+        ]
+        self.assertEqual((single["first_seen_events"], single["returning_events"]), (3, 0))
+
     def test_success_callback_report_validation(self):
         from embodied_agent.ci_report_validation import validate_report
 
