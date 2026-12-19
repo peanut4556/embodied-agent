@@ -501,6 +501,60 @@ def traceback_histories(rows):
     )
 
 
+def subtest_recurrences(events, successes, skips):
+    """Find successive failed runs separated by at least one run without a matching failure."""
+    last_failure = {}
+    episodes = []
+    for index, parents in enumerate(events):
+        failed = {}
+        for parent, records in parents.items():
+            for category, test, trace in records:
+                if test != parent:
+                    failed.setdefault((parent, test), set()).add((category, trace))
+        for key, traces in failed.items():
+            previous = last_failure.get(key)
+            last_failure[key] = (index, traces)
+            if previous is None or previous[0] == index - 1:
+                continue
+            start, prior_traces = previous
+            passing, skipped, unknown, missing = [], [], [], []
+            for position in range(start + 1, index):
+                label = f"B{position + 1}"
+                counts = successes[position]
+                if key in skips[position]:
+                    skipped.append(label)
+                elif counts is None:
+                    unknown.append(label)
+                elif key in counts:
+                    passing.append(label)
+                else:
+                    missing.append(label)
+            episodes.append(
+                {
+                    "parent_test": key[0],
+                    "test": key[1],
+                    "previous_failure_run": f"B{start + 1}",
+                    "failure_run": "current" if index == len(events) - 1 else f"B{index + 1}",
+                    "passing_runs": passing,
+                    "skipped_runs": skipped,
+                    "unknown_success_runs": unknown,
+                    "no_matching_event_runs": missing,
+                    "shared_tracebacks": len(prior_traces & traces),
+                    "all_intervening_runs_passed": len(passing) == index - start - 1,
+                }
+            )
+    return sorted(
+        episodes,
+        key=lambda item: (
+            not item["all_intervening_runs_passed"],
+            item["failure_run"] != "current",
+            -len(item["passing_runs"]),
+            item["parent_test"],
+            item["test"],
+        ),
+    )
+
+
 def run_history(reports, states, trace_subtest=None):
     transitions = membership_transitions(states)
     skips = [skip_records(report) for report in reports]
@@ -631,6 +685,7 @@ def run_history(reports, states, trace_subtest=None):
     prior_counts, latest_counts = counts_by_run[-2:]
     result = {
         "membership_transitions": transitions,
+        "subtest_recurrences": subtest_recurrences(events, success_counts, histories),
         "current_traceback_arrivals": current_traceback_arrivals(
             events, prior_counts, latest_counts
         ),
@@ -1088,6 +1143,33 @@ def render_comparison(report):
         for row in recovered[:20]:
             lines.append(
                 f"| <code>{safe(row['test'])}</code> | {row['first_run']} | {row['last_failed_run']} | {row['observed_runs']} | {row['last_failed_outcome']} | {row['evidence_changes']} |"
+            )
+    episodes = report.get("subtest_recurrences", [])
+    if episodes:
+        confirmed = sum(item["all_intervening_runs_passed"] for item in episodes)
+        lines.extend(
+            [
+                "",
+                "## Subtest failures after a gap",
+                "",
+                f"{confirmed} of {len(episodes)} intervals have success callbacks and no skips in every intervening run. Showing {min(20, len(episodes))} intervals.",
+                "",
+                "| Parent | Test | Failure runs | Success only | Skipped or mixed | Success data unavailable | No matching event | Shared tracebacks |",
+                "| --- | --- | --- | --- | --- | --- | --- | ---: |",
+            ]
+        )
+        for item in episodes[:20]:
+            evidence = " | ".join(
+                ", ".join(item[field]) or "—"
+                for field in (
+                    "passing_runs",
+                    "skipped_runs",
+                    "unknown_success_runs",
+                    "no_matching_event_runs",
+                )
+            )
+            lines.append(
+                f"| <code>{safe(item['parent_test'])}</code> | <code>{safe(item['test'])}</code> | {item['previous_failure_run']} → {item['failure_run']} | {evidence} | {item['shared_tracebacks']} |"
             )
     relapses = report.get("current_relapses", [])
     if relapses:

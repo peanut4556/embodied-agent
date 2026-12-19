@@ -1410,6 +1410,53 @@ class ComparisonTests(unittest.TestCase):
                 self.assertEqual(sum(row[key] for row in rows), value)
         self.assertIn("Showing 2 of 2 changed parent-test intervals", render_comparison(report))
 
+    def test_automatic_subtest_recurrences_survive_continuous_parent_failure(self):
+        from embodied_agent.ci_comparison import compare_many, render_comparison
+
+        paths = self.baselines(times=range(1, 8))
+        self.write(self.after, {"a": 8})
+        event = {"parent_test": "a", "test": "<part>", "traceback": "timeout"}
+        for index, path in enumerate([*paths, self.after]):
+            data = json.loads(path.read_text())
+            errors = [dict(event, test="sibling")]
+            if index in (0, 2, 7):
+                errors.extend([dict(event, traceback="changed" if index == 7 else "timeout")] * 2)
+            data.update(errors=errors, successful=False, unittest_successful=False)
+            if index != 5:
+                data["successful_subtests"] = (
+                    [{"parent_test": "a", "test": "<part>", "count": 2}]
+                    if index in (1, 3, 4)
+                    else []
+                )
+            if index == 4:
+                data.update(
+                    skipped=[{"parent_test": "a", "test": "<part>", "reason": "offline"}],
+                    policy={"max_skips": 1, "issues": []},
+                )
+            path.write_text(json.dumps(data))
+        result = compare_many(paths, self.after)
+        self.assertEqual(result["current_relapses"], [])
+        clean, partial = result["subtest_recurrences"]
+        self.assertTrue(clean["all_intervening_runs_passed"])
+        self.assertEqual(
+            (
+                clean["previous_failure_run"],
+                clean["failure_run"],
+                clean["passing_runs"],
+                clean["shared_tracebacks"],
+            ),
+            ("B1", "B3", ["B2"], 1),
+        )
+        self.assertFalse(partial["all_intervening_runs_passed"])
+        self.assertEqual(partial["failure_run"], "current")
+        self.assertEqual(partial["passing_runs"], ["B4"])
+        self.assertEqual(partial["skipped_runs"], ["B5"])
+        self.assertEqual(partial["unknown_success_runs"], ["B6"])
+        self.assertEqual(partial["no_matching_event_runs"], ["B7"])
+        self.assertEqual(partial["shared_tracebacks"], 0)
+        self.assertIn("1 of 2 intervals have success callbacks", render_comparison(result))
+        self.assertEqual(compare(paths[0], paths[2])["subtest_recurrences"], [])
+
     def test_success_callback_report_validation(self):
         from embodied_agent.ci_report_validation import validate_report
 
