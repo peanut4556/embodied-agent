@@ -839,3 +839,26 @@ Markdown 优先展示最近区间，沿用模块表顺序，在模块内按增�
 中间每轮都有匹配的成功回调且没有匹配的跳过时，`all_intervening_runs_passed` 为 true。若同轮既跳过又成功，归入 `skipped_runs`。其余轮次区分成功字段缺失与采集后没有匹配事件。两端的 `shared_tracebacks` 统计类别和完整回溯文本都相同的不同记录数，重复出现只计一次。回溯内容变化时仍可定位到同一参数组合。结果描述所选报告的执行历史，判断代码或环境原因还需查看对应运行记录。
 
 Markdown 优先列出中间每轮都有成功证据的区间，同组内优先显示本轮复现的记录，最多展示 20 条。JSON 保留所有区间。使用记录中的父用例及子测试 ID 配合 `--trace-subtest` 可查看逐轮明细。
+
+### 在本地复测自动发现的间歇性失败
+
+在仓库根目录提供按顺序排列的 3 至 20 份基线和当前报告。以下路径为示例，输出目录须为新目录。
+
+```bash
+PYTHONPATH=src:.:tests:tests/physics .venv/bin/python -m scripts.recheck_subtests \
+  --baseline B1/tests.json --baseline B2/tests.json --baseline B3/tests.json \
+  --current current/tests.json --attempts 3 --timeout 60 --output outputs/recheck-01
+```
+
+命令重新计算历史区间，选择两次失败之间每轮都有成功回调且没有同身份跳过记录的子测试。每轮启动独立 Python 进程，从仓库固定清单加载并精确匹配父用例，同一父用例每轮只执行一次。unittest 运行整个父方法，统计时按父 ID 和子测试 ID 精确匹配。进程共用仓库和外部环境，历史报告里的 ID 仅用于筛选。父用例已移出清单时复测中止。
+
+`recheck.json` 每轮更新，记录目标、各轮事件次数、整轮结果与报告摘要。每轮目录保留 tests.json、JUnit 和进度日志。复测次数为 2 至 20，每轮超时以秒计。以下结果仅描述本次复测。
+
+| 目标结果 | 判定条件 |
+| --- | --- |
+| success_only | 每轮都观察到成功，且没有匹配的跳过、失败或错误 |
+| pass_and_failure | 至少一轮只有成功，另一轮有失败或错误 |
+| failure_observed | 出现失败或错误，缺少单独通过的轮次 |
+| inconclusive | 没有失败或错误，但某轮跳过或缺少成功证据 |
+
+退出码 0 表示所有目标每轮成功且父用例套件通过，或状态为 no_candidates、未执行复测。退出码 1 表示复测完成但目标未全部确认成功，或整轮测试未通过。运行异常、输出冲突或超时返回 3。超时后已完成的轮次保留，查看 incomplete 状态及对应日志。原始 CI 结果独立保留。

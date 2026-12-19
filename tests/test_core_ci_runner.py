@@ -277,3 +277,46 @@ class CoreRunnerTests(unittest.TestCase):
             self.assertFalse(report["successful"])
             self.assertFalse(report["execution_inventory_matches"])
             self.assertIn("execution_inventory_mismatch", report["policy"]["issues"])
+
+
+class SubtestRecheckTests(unittest.TestCase):
+    def test_selection_and_mixed_outcomes(self):
+        from scripts.recheck_subtests import classify, observations
+
+        key = ("case", "child")
+        report = {
+            "successful_subtests": [{"parent_test": "case", "test": "child", "count": 2}],
+            "skipped": [],
+            "failures": [],
+            "errors": [{"parent_test": "case", "test": "sibling", "traceback": "x"}],
+        }
+        (passed,) = observations(report, [key])
+        self.assertEqual(classify([passed]), "success_only")
+        report["errors"][0]["test"] = "child"
+        (mixed,) = observations(report, [key])
+        self.assertEqual(classify([mixed]), "failure_observed")
+        self.assertEqual(classify([passed, mixed]), "pass_and_failure")
+        self.assertEqual(classify([passed, dict(passed, skips=1)]), "inconclusive")
+        self.assertEqual(classify([passed, dict(passed, successes=0)]), "inconclusive")
+
+    def test_recheck_deduplicates_and_keeps_incomplete_report(self):
+        import subprocess
+        from unittest.mock import patch
+
+        from scripts.recheck_subtests import recheck
+
+        item = {"parent_test": "case", "test": "child", "all_intervening_runs_passed": True}
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch("scripts.recheck_subtests.subprocess.run") as run,
+        ):
+            folder = Path(tmp) / "out"
+            run.side_effect = subprocess.TimeoutExpired("worker", 1)
+            self.assertEqual(recheck({"subtest_recurrences": [item, item]}, folder, 2, 1), 3)
+            data = json.loads((folder / "recheck.json").read_text())
+            self.assertEqual(data["status"], "incomplete")
+            self.assertEqual(len(data["targets"]), 1)
+            self.assertEqual(run.call_count, 1)
+            item["all_intervening_runs_passed"] = False
+            self.assertEqual(recheck({"subtest_recurrences": [item]}, Path(tmp) / "empty", 2, 1), 0)
+            self.assertEqual(run.call_count, 1)
