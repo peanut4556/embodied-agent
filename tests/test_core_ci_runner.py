@@ -489,3 +489,57 @@ class SubtestRecheckTests(unittest.TestCase):
                 evidence.write_text(json.dumps(seed))
                 with self.assertRaisesRegex(ValueError, "hash probe"):
                     recheck(comparison, output, 2, 30, hash_seed_start=41, verify_only=True)
+
+    def test_order_isolation_replays_report_order_and_keeps_two_required_cases(self):
+        import os
+        import sys
+        from unittest.mock import patch
+
+        from scripts.isolate_test_order import isolate
+        from scripts.recheck_subtests import run_selected
+
+        root = Path.cwd()
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            contextlib.chdir(tmp),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            Path("config").mkdir()
+            Path("config/ci-core-tests.txt").write_text("test_state_leak")
+            Path("pyproject.toml").touch()
+            Path("uv.lock").touch()
+            Path("tests").mkdir()
+            Path("tests/test_state_leak.py").write_text(
+                "import unittest\n"
+                "state=[]\n"
+                "class Probe(unittest.TestCase):\n"
+                "    def test_b(self): state.append('b')\n"
+                "    def test_a(self): state.append('a')\n"
+                "    def test_noise(self): pass\n"
+                "    def test_target(self):\n"
+                "        with self.subTest(case=1):\n"
+                "            self.assertNotEqual(state,['b','a'])\n"
+            )
+            names = ["test_state_leak.Probe.test_" + name for name in ("b", "noise", "a", "target")]
+            paths = os.pathsep.join([str(root), str(root / "src"), str(Path("tests").resolve())])
+            with (
+                patch.dict(os.environ, PYTHONPATH=paths),
+                patch("sys.path", [str(Path("tests").resolve()), *sys.path]),
+            ):
+                self.addCleanup(sys.modules.pop, "test_state_leak", None)
+                run_selected(names, Path("source"), ordered=True)
+                result = isolate(
+                    Path("source/tests.json"),
+                    names[-1],
+                    names[-1] + " (case=1)",
+                    Path("out"),
+                    41,
+                    12,
+                    30,
+                )
+            self.assertEqual(result["status"], "confirmed")
+            self.assertEqual(result["reduced_prefix"], [names[0], names[2]])
+            self.assertTrue(result["search_complete"])
+            self.assertEqual(
+                [r["outcome"] for r in result["trials"][-2:]], ["passed", "reproduced"]
+            )

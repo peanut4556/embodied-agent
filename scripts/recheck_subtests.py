@@ -90,19 +90,20 @@ def cases(suite):
             yield item
 
 
-def run_selected(parents, output):
+def run_selected(parents, output, *, ordered=False):
     suite = load_suite("config/ci-core-tests.txt")
-    selected = [case for case in cases(suite) if case.id() in parents]
-    missing = parents - {case.id() for case in selected}
+    available = {case.id(): case for case in cases(suite)}
+    missing = set(parents) - available.keys()
     if missing:
         raise ValueError(f"Tests absent from current core manifest: {sorted(missing)}")
-    run_suite(unittest.TestSuite(selected), output)
+    order = parents if ordered else [name for name in available if name in parents]
+    run_suite(unittest.TestSuite(available[name] for name in order), output)
 
 
 def worker():
     folder = Path(sys.argv[1])
     seed = os.environ.get("PYTHONHASHSEED")
-    run_selected(set(json.load(sys.stdin)), folder)
+    run_selected(json.load(sys.stdin), folder, ordered=sys.argv[3:] == ["ordered"])
     if len(sys.argv) > 2:
         if sys.flags.ignore_environment or seed != sys.argv[2]:
             raise ValueError("worker hash seed mismatch")
