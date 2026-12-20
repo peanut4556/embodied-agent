@@ -4,12 +4,14 @@ import argparse
 import hashlib
 import json
 import os
+import platform
 import re
 import subprocess
 import sys
 import tempfile
 import unittest
 from collections import Counter
+from importlib.metadata import distributions
 from pathlib import Path
 
 from embodied_agent.ci_artifact_io import read_artifact
@@ -23,6 +25,60 @@ from embodied_agent.ci_comparison import (
 )
 from embodied_agent.recovery_json import parse_recovery_json
 from scripts.run_core_ci import load_suite, run_suite
+
+
+def environment_snapshot():
+    paths = [Path("pyproject.toml"), Path("uv.lock")]
+    for directory, pattern in (
+        ("src", "*.py"),
+        ("scripts", "*.py"),
+        ("tests", "*.py"),
+        ("config", "*"),
+        ("requirements", "*.txt"),
+    ):
+        paths.extend(
+            path
+            for path in Path(directory).rglob(pattern)
+            if path.is_file() and "__pycache__" not in path.parts
+        )
+    packages = {}
+    for dist in distributions():
+        name = re.sub(r"[-_.]+", "-", dist.metadata["Name"]).lower()
+        packages.setdefault(name, []).append(dist.version)
+    return {
+        "runtime": {
+            "python": sys.version,
+            "implementation": sys.implementation.name,
+            "system": platform.system(),
+            "machine": platform.machine(),
+        },
+        "packages": {name: sorted(versions) for name, versions in sorted(packages.items())},
+        "files": {
+            path.as_posix(): hashlib.sha256(path.read_bytes()).hexdigest() for path in sorted(paths)
+        },
+    }
+
+
+def check_environment(expected, current):
+    if expected == current:
+        return
+    if not isinstance(expected, dict) or expected.keys() != current.keys():
+        raise ValueError("invalid environment snapshot")
+    differences = []
+    for section, values in current.items():
+        old = expected[section]
+        if not isinstance(old, dict):
+            raise TypeError("invalid environment section")
+        for name in sorted(old.keys() | values.keys()):
+            if name not in old:
+                differences.append(f"added {section}/{name}")
+            elif name not in values:
+                differences.append(f"removed {section}/{name}")
+            elif old[name] != values[name]:
+                differences.append(f"changed {section}/{name}")
+    raise ValueError(
+        f"recheck environment mismatch ({len(differences)}): " + ", ".join(differences[:10])
+    )
 
 
 def cases(suite):
@@ -102,10 +158,17 @@ def record_attempt(summary, targets, folder, index):
         result["outcome"] = classify(result["runs"])
 
 
-def restore(summary, targets, output):
+def restore(summary, targets, output, verify_only):
     saved = parse_recovery_json(read_artifact(output / "recheck.json").decode("utf-8"))
     if not isinstance(saved, dict) or not isinstance(saved.get("attempts"), list):
         raise TypeError("invalid recheck checkpoint")
+    if saved.get("schema") == 2:
+        if not verify_only and saved.get("status") in ("running", "incomplete"):
+            raise ValueError("schema 2 lacks environment evidence; start a new recheck")
+        summary["schema"] = 2
+        summary.pop("environment")
+    else:
+        check_environment(saved.get("environment"), summary["environment"])
     attempts = saved["attempts"]
     if len(attempts) > summary["planned_attempts"]:
         raise ValueError("too many attempts")
@@ -138,7 +201,8 @@ def run_locked(comparison, output, attempts, timeout, resume, verify_only):
     parents = sorted({parent for parent, _ in targets})
     results = [{"parent_test": parent, "test": test, "runs": []} for parent, test in targets]
     summary = {
-        "schema": 2,
+        "schema": 3,
+        "environment": environment_snapshot(),
         "baseline_sha256": comparison.get("baseline_sha256", []),
         "current_sha256": comparison.get("current_sha256"),
         "manifest_sha256": hashlib.sha256(
@@ -159,12 +223,13 @@ def run_locked(comparison, output, attempts, timeout, resume, verify_only):
         Path(temp.name).replace(path)
 
     if resume or verify_only:
-        restore(summary, targets, output)
+        restore(summary, targets, output, verify_only)
         if verify_only:
             print(
                 json.dumps(
                     {
                         "verified": True,
+                        "environment_verified": "environment" in summary,
                         "status": summary["status"],
                         "completed_attempts": len(summary["attempts"]),
                     }
@@ -186,6 +251,7 @@ def run_locked(comparison, output, attempts, timeout, resume, verify_only):
             retry += 1
             folder = output / f"run-{index}-retry-{retry}"
         try:
+            check_environment(summary["environment"], environment_snapshot())
             with folder.with_suffix(".log").open("x") as log:
                 subprocess.run(
                     [
@@ -201,6 +267,7 @@ def run_locked(comparison, output, attempts, timeout, resume, verify_only):
                     timeout=timeout,
                     check=True,
                 )
+            check_environment(summary["environment"], environment_snapshot())
             record_attempt(summary, targets, folder, index)
         except (subprocess.SubprocessError, OSError, TypeError, ValueError) as exc:
             summary.update(status="incomplete", failed_attempt=index, error=str(exc))

@@ -377,3 +377,59 @@ class SubtestRecheckTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 recheck(comparison, folder, 3, 2, verify_only=True)
             self.assertEqual(run.call_count, 4)
+
+    def test_environment_drift_rejects_uncommitted_attempt_and_preserves_checkpoint(self):
+        from unittest.mock import patch
+
+        from scripts.recheck_subtests import recheck
+
+        initial = {
+            "files": {"src/a.py": "first"},
+            "packages": {"demo": ["1"]},
+            "runtime": {"python": "3"},
+        }
+        changed = {
+            "files": {"src/b.py": "second"},
+            "packages": {"demo": ["2"]},
+            "runtime": {"python": "4"},
+        }
+        comparison = {
+            "subtest_recurrences": [
+                {"parent_test": "case", "test": "part", "all_intervening_runs_passed": True}
+            ]
+        }
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch("scripts.recheck_subtests.environment_snapshot") as snapshot,
+            patch("scripts.recheck_subtests.subprocess.run") as run,
+        ):
+            out = Path(tmp) / "out"
+            snapshot.side_effect = [initial, initial, changed]
+            self.assertEqual(recheck(comparison, out, 2, 1), 3)
+            checkpoint = out / "recheck.json"
+            original = checkpoint.read_bytes()
+            data = json.loads(original)
+            self.assertEqual(data["attempts"], [])
+            self.assertEqual(data["status"], "incomplete")
+            for difference in (
+                "removed files/src/a.py",
+                "added files/src/b.py",
+                "changed packages/demo",
+                "changed runtime/python",
+            ):
+                self.assertIn(difference, data["error"])
+            snapshot.side_effect = None
+            snapshot.return_value = changed
+            for mode in ({"resume": True}, {"verify_only": True}):
+                with self.assertRaisesRegex(ValueError, "environment mismatch"):
+                    recheck(comparison, out, 2, 1, **mode)
+            self.assertEqual(original, checkpoint.read_bytes())
+            self.assertEqual(run.call_count, 1)
+            data.pop("environment")
+            data["schema"] = 2
+            checkpoint.write_text(json.dumps(data))
+            with self.assertRaisesRegex(ValueError, "schema 2"):
+                recheck(comparison, out, 2, 1, resume=True)
+            with contextlib.redirect_stdout(io.StringIO()) as result:
+                self.assertEqual(recheck(comparison, out, 2, 1, verify_only=True), 0)
+            self.assertFalse(json.loads(result.getvalue())["environment_verified"])
