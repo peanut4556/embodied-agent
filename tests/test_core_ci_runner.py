@@ -573,3 +573,54 @@ class SubtestRecheckTests(unittest.TestCase):
         self.assertEqual(limited["variants"][0]["conclusion"], "insufficient_evidence")
         single = order_controls(["b"], [41], 2, trial)
         self.assertEqual(single["variants"][0]["conclusion"], "passed_after_change")
+
+    def test_permutation_search_reuses_controls_and_finds_order_constraints(self):
+        from scripts.isolate_test_order import explore_orders, order_controls
+
+        def trial(order, seed):
+            if len(order) == 3 and order.index("a") < order.index("c"):
+                return "reproduced"
+            return "passed"
+
+        prefix = ["a", "b", "c"]
+        controls = order_controls(prefix, [41, 42], 14, trial)
+        self.assertTrue(
+            all(
+                item["conclusion"] == "failure_persisted"
+                for item in controls["variants"]
+                if item["operation"] == "swap"
+            )
+        )
+        report = explore_orders(prefix, controls, 6, trial)
+        self.assertTrue(report["complete"])
+        self.assertEqual(report["additional_trials"], 6)
+        self.assertEqual((report["reproduced_orders"], report["passed_orders"]), (3, 3))
+        (pair,) = report["adjacent_contrasts"]
+        self.assertEqual((pair["before"], pair["after"]), ("a", "c"))
+        self.assertTrue(pair["consistent_in_all_reproductions"])
+        self.assertEqual(len(pair["failing_orders"]), 2)
+        limited = explore_orders(prefix, controls, 3, trial)
+        self.assertFalse(limited["complete"])
+        self.assertEqual(limited["tested_orders"], 4)
+        self.assertEqual(limited["additional_trials"], 2)
+
+    def test_permutation_search_excludes_mixed_and_inconclusive_orders(self):
+        from scripts.isolate_test_order import explore_orders, order_controls
+
+        prefix = ["a", "b", "c"]
+
+        def trial(order, seed):
+            if order == prefix:
+                return "reproduced"
+            if order == ["a", "c", "b"] and seed == 41:
+                return "passed"
+            if order == ["a", "c", "b"]:
+                return "reproduced"
+            return "different_failure" if len(order) == 3 else "passed"
+
+        report = explore_orders(prefix, order_controls(prefix, [41, 42], 14, trial), 6, trial)
+        self.assertEqual(report["adjacent_contrasts"], [])
+        self.assertEqual(report["passed_orders"], 0)
+        self.assertEqual(
+            {item["verdict"] for item in report["orders"]}, {"mixed", "inconclusive", "reproduced"}
+        )

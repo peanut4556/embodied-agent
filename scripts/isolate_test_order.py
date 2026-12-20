@@ -2,9 +2,11 @@
 
 import argparse
 import json
+import math
 import os
 import subprocess
 import sys
+from itertools import chain, permutations
 from pathlib import Path
 
 from embodied_agent.ci_comparison import failure_events, load_report, outcomes, traceback_digest
@@ -84,8 +86,90 @@ def order_controls(prefix, seeds, budget, trial):
     }
 
 
+def explore_orders(prefix, controls, budget, trial):
+    """Reuse paired controls and spend additional trials only on unseen orders."""
+    seeds = [row["seed"] for row in controls["controls"]]
+    known = {tuple(prefix): ["reproduced"] * len(seeds)}
+    for variant in controls["variants"]:
+        if variant["operation"] == "swap":
+            left, right = variant["cases"]
+            start = prefix.index(left)
+            order = prefix.copy()
+            order[start : start + 2] = [right, left]
+            known[tuple(order)] = [row["outcome"] for row in variant["results"]]
+    reused = len(known)
+    remaining = budget
+    for order in chain([tuple(reversed(prefix))], permutations(prefix)):
+        if remaining < len(seeds):
+            break
+        if order in known:
+            continue
+        known[order] = [trial(list(order), seed) for seed in seeds]
+        remaining -= len(seeds)
+
+    outcomes_by_order = []
+    reproductions = []
+    passes = set()
+    for order, values in known.items():
+        if all(value == "reproduced" for value in values):
+            verdict = "reproduced"
+            reproductions.append(order)
+        elif all(value == "passed" for value in values):
+            verdict = "passed"
+            passes.add(order)
+        elif set(values) <= {"passed", "reproduced"}:
+            verdict = "mixed"
+        else:
+            verdict = "inconclusive"
+        outcomes_by_order.append({"order": list(order), "outcomes": values, "verdict": verdict})
+
+    # An adjacent swap leaves every other pairwise ordering intact.
+    contrasts = {}
+    for order in reproductions:
+        for index in range(len(order) - 1):
+            left, right = order[index : index + 2]
+            swapped = order[:index] + (right, left) + order[index + 2 :]
+            if swapped in passes:
+                contrasts.setdefault((left, right), []).append(list(order))
+    pairs = []
+    for (left, right), examples in sorted(contrasts.items()):
+        pairs.append(
+            {
+                "before": left,
+                "after": right,
+                "failing_orders": examples,
+                "consistent_in_all_reproductions": all(
+                    order.index(left) < order.index(right) for order in reproductions
+                ),
+            }
+        )
+    total = math.factorial(len(prefix))
+    return {
+        "seeds": seeds,
+        "possible_orders": total,
+        "tested_orders": len(known),
+        "complete": len(known) == total,
+        "reused_orders": reused,
+        "additional_trials": budget - remaining,
+        "reproduced_orders": len(reproductions),
+        "passed_orders": len(passes),
+        "orders": outcomes_by_order,
+        "adjacent_contrasts": pairs,
+    }
+
+
 def isolate(
-    source, parent, test, output, seed, budget, timeout, *, control_seeds=0, control_budget=60
+    source,
+    parent,
+    test,
+    output,
+    seed,
+    budget,
+    timeout,
+    *,
+    control_seeds=0,
+    control_budget=60,
+    permutation_budget=0,
 ):
     report, digest = load_report(source)
     expected = signature(report, parent, test)
@@ -213,6 +297,13 @@ def isolate(
                     result["status"] = "unstable"
                 else:
                     result["status"] = "confirmed"
+                    if permutation_budget:
+                        result["status"] = "exploring_orders"
+                        save()
+                        result["permutations"] = explore_orders(
+                            best, controls, permutation_budget, trial
+                        )
+                        result["status"] = "confirmed"
     except (OSError, ValueError, TypeError, subprocess.SubprocessError) as exc:
         result.update(status="incomplete", error=str(exc))
         save()
@@ -241,7 +332,15 @@ def main():
         default=60,
         help="additional process limit for whole control batches",
     )
+    parser.add_argument(
+        "--permutation-budget",
+        type=int,
+        default=0,
+        help="additional process budget for complete cross-seed order comparisons",
+    )
     args = parser.parse_args()
+    if args.permutation_budget < 0 or (args.permutation_budget and not args.control_seeds):
+        parser.error("a positive permutation budget requires --control-seeds")
     if (
         not 0 <= args.control_seeds <= 20
         or args.seed + args.control_seeds > 2**32
@@ -262,6 +361,7 @@ def main():
             args.timeout,
             control_seeds=args.control_seeds,
             control_budget=args.control_budget,
+            permutation_budget=args.permutation_budget,
         )
     except (OSError, ValueError, TypeError, subprocess.SubprocessError) as exc:
         print(str(exc), file=sys.stderr)
@@ -273,6 +373,16 @@ def main():
                 "trials": len(result["trials"]),
                 "reduced_prefix": result.get("reduced_prefix"),
                 "order_controls": result.get("order_controls"),
+                "consistent_pairs": [
+                    [pair["before"], pair["after"]]
+                    for pair in result.get("permutations", {}).get("adjacent_contrasts", [])
+                    if pair["consistent_in_all_reproductions"]
+                ],
+                "permutation_summary": {
+                    key: value
+                    for key, value in result.get("permutations", {}).items()
+                    if key not in ("orders", "adjacent_contrasts")
+                },
             }
         )
     )
