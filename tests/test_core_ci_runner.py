@@ -320,3 +320,60 @@ class SubtestRecheckTests(unittest.TestCase):
             item["all_intervening_runs_passed"] = False
             self.assertEqual(recheck({"subtest_recurrences": [item]}, Path(tmp) / "empty", 2, 1), 0)
             self.assertEqual(run.call_count, 1)
+
+    def test_resume_verifies_saved_results_and_preserves_partial_files(self):
+        import subprocess
+        from unittest.mock import patch
+
+        from scripts.recheck_subtests import recheck
+
+        class Fixture(unittest.TestCase):
+            def test_part(self):
+                with self.subTest(value=1):
+                    pass
+
+        parent = Fixture("test_part").id()
+        item = {
+            "parent_test": parent,
+            "test": parent + " (value=1)",
+            "all_intervening_runs_passed": True,
+        }
+        comparison = {"subtest_recurrences": [item], "current_sha256": "original"}
+
+        def worker(command, **kwargs):
+            folder = Path(command[-1])
+            if folder.name == "run-2":
+                folder.mkdir()
+                (folder / "partial").write_text("kept")
+                raise subprocess.TimeoutExpired("worker", 1)
+            with contextlib.redirect_stderr(io.StringIO()):
+                run_suite(unittest.TestSuite([Fixture("test_part")]), folder)
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch("scripts.recheck_subtests.subprocess.run", side_effect=worker) as run,
+        ):
+            folder = Path(tmp) / "out"
+            self.assertEqual(recheck(comparison, folder, 3, 1), 3)
+            with self.assertRaises(ValueError):
+                recheck(dict(comparison, current_sha256="different"), folder, 3, 2, resume=True)
+            self.assertEqual(recheck(comparison, folder, 3, 2, resume=True), 0)
+            self.assertEqual((folder / "run-2/partial").read_text(), "kept")
+            self.assertTrue((folder / "run-2-retry-1/tests.json").exists())
+            checkpoint = folder / "recheck.json"
+            saved = checkpoint.read_bytes()
+            self.assertEqual(recheck(comparison, folder, 3, 2, resume=True), 0)
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(recheck(comparison, folder, 3, 2, verify_only=True), 0)
+            self.assertEqual(checkpoint.read_bytes(), saved)
+            data = json.loads(saved)
+            data["targets"][0]["outcome"] = "inconclusive"
+            checkpoint.write_text(json.dumps(data))
+            with self.assertRaises(ValueError):
+                recheck(comparison, folder, 3, 2, resume=True)
+            checkpoint.write_bytes(saved)
+            report = folder / "run-1/tests.json"
+            report.write_bytes(report.read_bytes() + b" ")
+            with self.assertRaises(ValueError):
+                recheck(comparison, folder, 3, 2, verify_only=True)
+            self.assertEqual(run.call_count, 4)
