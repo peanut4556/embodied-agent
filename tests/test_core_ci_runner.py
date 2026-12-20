@@ -433,3 +433,59 @@ class SubtestRecheckTests(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()) as result:
                 self.assertEqual(recheck(comparison, out, 2, 1, verify_only=True), 0)
             self.assertFalse(json.loads(result.getvalue())["environment_verified"])
+
+    def test_seed_pairs_replay_and_verify_with_fresh_workers(self):
+        import os
+        from unittest.mock import patch
+
+        from scripts.recheck_subtests import recheck
+
+        root = Path.cwd()
+        parent = "test_seed_probe.Probe.test_order"
+        comparison = {
+            "subtest_recurrences": [
+                {
+                    "parent_test": parent,
+                    "test": parent + " (case=1)",
+                    "all_intervening_runs_passed": True,
+                }
+            ]
+        }
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            contextlib.chdir(tmp),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            Path("config").mkdir()
+            Path("config/ci-core-tests.txt").write_text("test_seed_probe")
+            Path("pyproject.toml").touch()
+            Path("uv.lock").touch()
+            Path("tests").mkdir()
+            Path("tests/test_seed_probe.py").write_text(
+                "import os, unittest\n"
+                "class Probe(unittest.TestCase):\n"
+                "    def test_order(self):\n"
+                "        with self.subTest(case=1):\n"
+                "            self.assertEqual(os.environ['PYTHONHASHSEED'], '42')\n"
+            )
+            output = Path("out")
+            paths = os.pathsep.join([str(root), str(root / "src"), str(Path("tests").resolve())])
+            with patch.dict(os.environ, PYTHONPATH=paths):
+                self.assertEqual(recheck(comparison, output, 2, 30, hash_seed_start=41), 1)
+                data = json.loads((output / "recheck.json").read_text())
+                self.assertEqual(data["hash_seeds"], [41, 42, 41, 42])
+                self.assertEqual(
+                    [row["outcome"] for row in data["targets"][0]["seed_pairs"]],
+                    ["same_failure", "success_only"],
+                )
+                self.assertEqual(
+                    recheck(comparison, output, 2, 30, hash_seed_start=41, verify_only=True), 0
+                )
+                with self.assertRaises(ValueError):
+                    recheck(comparison, output, 2, 30, hash_seed_start=42, resume=True)
+                evidence = output / "run-3/seed.json"
+                seed = json.loads(evidence.read_text())
+                seed["probe"] += 1
+                evidence.write_text(json.dumps(seed))
+                with self.assertRaisesRegex(ValueError, "hash probe"):
+                    recheck(comparison, output, 2, 30, hash_seed_start=41, verify_only=True)
