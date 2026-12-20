@@ -536,10 +536,40 @@ class SubtestRecheckTests(unittest.TestCase):
                     41,
                     12,
                     30,
+                    control_seeds=2,
                 )
             self.assertEqual(result["status"], "confirmed")
             self.assertEqual(result["reduced_prefix"], [names[0], names[2]])
             self.assertTrue(result["search_complete"])
             self.assertEqual(
-                [r["outcome"] for r in result["trials"][-2:]], ["passed", "reproduced"]
+                [r["outcome"] for r in result["trials"][-5:]],
+                ["passed", "reproduced", "passed", "passed", "passed"],
             )
+            controls = result["order_controls"]
+            self.assertEqual(controls["valid_seeds"], 2)
+            self.assertEqual(
+                [row["conclusion"] for row in controls["variants"]], ["passed_after_change"] * 3
+            )
+            self.assertEqual(result["trials"][-1]["prefix"], [names[2], names[0]])
+
+    def test_order_controls_require_complete_and_valid_seed_batches(self):
+        from scripts.isolate_test_order import order_controls
+
+        def trial(prefix, seed):
+            if seed == 42:
+                return "passed"
+            if prefix == ["a"]:
+                return "different_failure"
+            return "reproduced" if "b" in prefix else "passed"
+
+        report = order_controls(["a", "b"], [41, 42], 10, trial)
+        self.assertEqual(report["valid_seeds"], 1)
+        self.assertEqual(report["variants"][1]["inconclusive"], 1)
+        self.assertTrue(
+            all(item["conclusion"] == "insufficient_evidence" for item in report["variants"])
+        )
+        limited = order_controls(["a", "b"], [41, 42], 9, trial)
+        self.assertEqual(limited["completed_seeds"], 1)
+        self.assertEqual(limited["variants"][0]["conclusion"], "insufficient_evidence")
+        single = order_controls(["b"], [41], 2, trial)
+        self.assertEqual(single["variants"][0]["conclusion"], "passed_after_change")

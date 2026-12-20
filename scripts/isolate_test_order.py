@@ -35,7 +35,58 @@ def reduce_prefix(prefix, reproduces):
     return prefix
 
 
-def isolate(source, parent, test, output, seed, budget, timeout):
+def order_controls(prefix, seeds, budget, trial):
+    """Compare deletions and adjacent swaps against two controls under each seed."""
+    variants = []
+    for name in prefix:
+        variants.append({"operation": "remove", "cases": [name], "results": []})
+    for index in range(len(prefix) - 1):
+        variants.append({"operation": "swap", "cases": prefix[index : index + 2], "results": []})
+    per_seed = 2 + len(variants) if len(prefix) > 1 else 2
+    batches = []
+    for seed in seeds:
+        if (len(batches) + 1) * per_seed > budget:
+            break
+        alone = trial([], seed)
+        replay = trial(prefix, seed)
+        valid = alone == "passed" and replay == "reproduced"
+        batches.append({"seed": seed, "alone": alone, "replay": replay, "valid": valid})
+        for index, variant in enumerate(variants):
+            if variant["operation"] == "remove":
+                candidate = prefix[:index] + prefix[index + 1 :]
+            else:
+                position = index - len(prefix)
+                candidate = prefix.copy()
+                candidate[position : position + 2] = reversed(variant["cases"])
+            outcome = trial(candidate, seed) if candidate else alone
+            variant["results"].append({"seed": seed, "outcome": outcome, "valid_control": valid})
+    for variant in variants:
+        outcomes = [row["outcome"] for row in variant["results"] if row["valid_control"]]
+        variant["passed"] = outcomes.count("passed")
+        variant["reproduced"] = outcomes.count("reproduced")
+        variant["inconclusive"] = len(outcomes) - variant["passed"] - variant["reproduced"]
+        if len(outcomes) != len(seeds) or variant["inconclusive"]:
+            variant["conclusion"] = "insufficient_evidence"
+        elif variant["passed"] == len(seeds):
+            variant["conclusion"] = "passed_after_change"
+        elif variant["reproduced"] == len(seeds):
+            variant["conclusion"] = "failure_persisted"
+        else:
+            variant["conclusion"] = "mixed"
+    return {
+        "requested_seeds": len(seeds),
+        "completed_seeds": len(batches),
+        "valid_seeds": sum(batch["valid"] for batch in batches),
+        "trials_per_seed": per_seed,
+        "budget": budget,
+        "controls": batches,
+        "variants": variants,
+    }
+
+
+def isolate(
+    source, parent, test, output, seed, budget, timeout, *, control_seeds=0, control_budget=60
+):
     report, digest = load_report(source)
     expected = signature(report, parent, test)
     ids = [row["test"] for row in report["test_timings"]]
@@ -64,7 +115,7 @@ def isolate(source, parent, test, output, seed, budget, timeout):
         temp.write_text(json.dumps(result, indent=2) + "\n")
         temp.replace(path)
 
-    def trial(before):
+    def trial(before, trial_seed=seed):
         check_environment(snapshot, environment_snapshot())
         folder = output / f"trial-{len(result['trials']) + 1}"
         selected = [*before, parent]
@@ -75,11 +126,11 @@ def isolate(source, parent, test, output, seed, budget, timeout):
                     "-c",
                     "from scripts.recheck_subtests import worker; worker()",
                     str(folder),
-                    str(seed),
+                    str(trial_seed),
                     "ordered",
                 ],
                 input=json.dumps(selected),
-                env=dict(os.environ, PYTHONHASHSEED=str(seed)),
+                env=dict(os.environ, PYTHONHASHSEED=str(trial_seed)),
                 text=True,
                 stdout=log,
                 stderr=subprocess.STDOUT,
@@ -108,6 +159,7 @@ def isolate(source, parent, test, output, seed, budget, timeout):
         result["trials"].append(
             {
                 "folder": folder.name,
+                "hash_seed": trial_seed,
                 "prefix": before,
                 "outcome": outcome,
                 "sha256": checksum,
@@ -148,6 +200,19 @@ def isolate(source, parent, test, output, seed, budget, timeout):
             result["status"] = (
                 "confirmed" if control == "passed" and repeat == "reproduced" else "unstable"
             )
+            if control_seeds and result["status"] == "confirmed":
+                result["status"] = "checking_controls"
+                save()
+                controls = order_controls(
+                    best, range(seed, seed + control_seeds), control_budget, trial
+                )
+                result["order_controls"] = controls
+                if controls["completed_seeds"] < control_seeds:
+                    result["status"] = "control_budget_exhausted"
+                elif controls["valid_seeds"] < control_seeds:
+                    result["status"] = "unstable"
+                else:
+                    result["status"] = "confirmed"
     except (OSError, ValueError, TypeError, subprocess.SubprocessError) as exc:
         result.update(status="incomplete", error=str(exc))
         save()
@@ -164,12 +229,39 @@ def main():
     parser.add_argument("--seed", type=int, default=41)
     parser.add_argument("--budget", type=int, default=24)
     parser.add_argument("--timeout", type=int, default=60)
+    parser.add_argument(
+        "--control-seeds",
+        type=int,
+        default=0,
+        help="repeat deletion and swap controls over this many consecutive hash seeds",
+    )
+    parser.add_argument(
+        "--control-budget",
+        type=int,
+        default=60,
+        help="additional process limit for whole control batches",
+    )
     args = parser.parse_args()
+    if (
+        not 0 <= args.control_seeds <= 20
+        or args.seed + args.control_seeds > 2**32
+        or args.control_budget < 1
+    ):
+        parser.error(
+            "expected 0–20 control seeds within the 32-bit range and a positive control budget"
+        )
     if not 1 <= args.seed < 2**32 or args.budget < 4 or args.timeout < 1:
         parser.error("expected a positive 32-bit seed, at least four trials and a positive timeout")
     try:
         result = isolate(
-            args.source, *args.target, args.output, args.seed, args.budget, args.timeout
+            args.source,
+            *args.target,
+            args.output,
+            args.seed,
+            args.budget,
+            args.timeout,
+            control_seeds=args.control_seeds,
+            control_budget=args.control_budget,
         )
     except (OSError, ValueError, TypeError, subprocess.SubprocessError) as exc:
         print(str(exc), file=sys.stderr)
@@ -180,6 +272,7 @@ def main():
                 "status": result["status"],
                 "trials": len(result["trials"]),
                 "reduced_prefix": result.get("reduced_prefix"),
+                "order_controls": result.get("order_controls"),
             }
         )
     )
