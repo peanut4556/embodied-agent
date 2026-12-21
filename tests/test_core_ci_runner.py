@@ -699,3 +699,53 @@ class SubtestRecheckTests(unittest.TestCase):
         self.assertEqual(evaluate_rule(rows, "or", pairs)["status"], "insufficient_evidence")
         rows[-1]["verdict"] = "passed"
         self.assertEqual(evaluate_rule(rows, "or", pairs)["counterexample_indices"], [4])
+
+    def test_adaptive_challenge_preserves_rules_with_fewer_trials(self):
+        from scripts.isolate_test_order import challenge_orders, explore_orders, order_controls
+
+        for predicate in (all, any):
+
+            def trial(order, seed, predicate=predicate):
+                if len(order) != 4:
+                    return "passed"
+                return (
+                    "reproduced"
+                    if predicate(
+                        [order.index("a") < order.index("b"), order.index("c") < order.index("d")]
+                    )
+                    else "passed"
+                )
+
+            prefix = list("abcd")
+            discovery = explore_orders(
+                prefix, order_controls(prefix, [41, 42], 18, trial), 2, trial
+            )
+            full = challenge_orders(discovery, 38, trial, compound=True)
+            adaptive = challenge_orders(discovery, 38, trial, compound=True, adaptive=True)
+            self.assertEqual(adaptive["stop_reason"], "no_new_contrast")
+            self.assertLess(adaptive["trials"], full["trials"])
+            self.assertEqual(
+                [r["status"] for r in adaptive["compound_rules"]],
+                [r["status"] for r in full["compound_rules"]],
+            )
+            known = {tuple(r["order"]) for r in discovery["orders"]}
+            for row in adaptive["orders"]:
+                self.assertNotIn(tuple(row["order"]), known)
+                known.add(tuple(row["order"]))
+            self.assertEqual(adaptive["selection_steps"][-1]["rules_after"], 1)
+            partial = challenge_orders(discovery, 3, trial, compound=True, adaptive=True)
+            self.assertEqual(partial["trials"], 2)
+            self.assertEqual(partial["stop_reason"], "budget")
+            self.assertFalse(any(row["status"] == "supported" for row in partial["compound_rules"]))
+            mixed = challenge_orders(
+                discovery,
+                4,
+                lambda order, seed: "passed" if seed == 41 else "reproduced",
+                compound=True,
+                adaptive=True,
+            )
+            self.assertTrue(
+                all(
+                    step["rules_before"] == step["rules_after"] for step in mixed["selection_steps"]
+                )
+            )

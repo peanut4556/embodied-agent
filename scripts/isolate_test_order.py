@@ -112,6 +112,65 @@ def fit_compound_rules(prefix, positions):
     return rules
 
 
+def predict_order(order, operator, pairs):
+    conditions = tuple(order.index(a) < order.index(b) for a, b in pairs)
+    failed = any(conditions) if operator == "or" else all(conditions)
+    return conditions, "reproduced" if failed else "passed"
+
+
+def adaptive_challenge(prefix, known, hypotheses, capacity, seeds, trial, result):
+    """Choose a balanced split, breaking ties by unseen truth patterns."""
+    if len(prefix) > 7:
+        raise ValueError("adaptive challenges support up to seven reduced cases")
+    pool = [order for order in permutations(prefix) if order not in known]
+    remaining = {rule: set() for rule in hypotheses}
+    result["selection_steps"] = []
+    reason = "budget"
+    while len(result["orders"]) < capacity:
+        if not remaining:
+            reason = "all_refuted"
+            break
+        if not pool:
+            reason = "orders_exhausted"
+            break
+        best_score = (0, 0)
+        choice = None
+        for order in pool:
+            predicted_failures = novel = 0
+            for (operator, pairs), observed in remaining.items():
+                pattern, prediction = predict_order(order, operator, pairs)
+                predicted_failures += prediction == "reproduced"
+                novel += pattern not in observed
+            score = (min(predicted_failures, len(remaining) - predicted_failures), novel)
+            if score > best_score:
+                best_score = score
+                choice = order
+        if choice is None:
+            reason = "no_new_contrast"
+            break
+        pool.remove(choice)
+        before = len(remaining)
+        outcomes = [trial(list(choice), seed) for seed in seeds]
+        verdict = order_verdict(outcomes)
+        result["orders"].append({"order": list(choice), "outcomes": outcomes, "verdict": verdict})
+        if verdict in ("passed", "reproduced"):
+            for rule in list(remaining):
+                pattern, prediction = predict_order(choice, *rule)
+                if prediction != verdict:
+                    del remaining[rule]
+                else:
+                    remaining[rule].add(pattern)
+        result["selection_steps"].append(
+            {
+                "rules_before": before,
+                "rules_after": len(remaining),
+                "minority_predictions": best_score[0],
+                "new_patterns": best_score[1],
+            }
+        )
+    result["stop_reason"] = reason
+
+
 def evaluate_rule(rows, operator, pairs):
     matches = {"passed": 0, "reproduced": 0}
     counterexamples = []
@@ -119,11 +178,8 @@ def evaluate_rule(rows, operator, pairs):
     for index, row in enumerate(rows):
         if row["verdict"] not in matches:
             continue
-        order = row["order"]
-        conditions = tuple(order.index(a) < order.index(b) for a, b in pairs)
+        conditions, predicted = predict_order(row["order"], operator, pairs)
         patterns.add(conditions)
-        failed = any(conditions) if operator == "or" else all(conditions)
-        predicted = "reproduced" if failed else "passed"
         if predicted == row["verdict"]:
             matches[predicted] += 1
         else:
@@ -141,7 +197,7 @@ def evaluate_rule(rows, operator, pairs):
     }
 
 
-def challenge_orders(discovery, budget, trial, *, compound=False):
+def challenge_orders(discovery, budget, trial, *, compound=False, adaptive=False):
     """Freeze precedence rules before testing them on unseen orders."""
     rows = discovery["orders"]
     seeds = discovery["seeds"]
@@ -169,35 +225,40 @@ def challenge_orders(discovery, budget, trial, *, compound=False):
         result["status"] = "no_rule_fits" if compound else "no_single_pair_fits"
         return result
     capacity = budget // len(seeds)
-    # Swap candidate endpoints in both directions before filling the remaining budget.
-    candidates = {}
-    for a, b in rules:
-        if len(candidates) >= capacity:
-            break
-        for base in (prefix, list(reversed(prefix))):
-            swapped = base.copy()
-            i, j = swapped.index(a), swapped.index(b)
-            swapped[i], swapped[j] = swapped[j], swapped[i]
-            order = tuple(swapped)
-            if order not in known:
-                candidates[order] = None
+    if adaptive:
+        hypotheses = [("single", (pair,)) for pair in rules]
+        hypotheses.extend((op, (a, b)) for op, a, b in combined)
+        adaptive_challenge(prefix, known, hypotheses, capacity, seeds, trial, result)
+    else:
+        # Swap candidate endpoints in both directions before filling the remaining budget.
+        candidates = {}
+        for a, b in rules:
             if len(candidates) >= capacity:
                 break
-    for order in permutations(prefix):
-        if len(candidates) >= capacity:
-            break
-        if order not in known:
-            candidates[order] = None
-    for order in candidates:
-        outcomes_by_seed = [trial(list(order), seed) for seed in seeds]
-        result["orders"].append(
-            {
-                "order": list(order),
-                "outcomes": outcomes_by_seed,
-                "verdict": order_verdict(outcomes_by_seed),
-            }
-        )
-    result["trials"] = len(candidates) * len(seeds)
+            for base in (prefix, list(reversed(prefix))):
+                swapped = base.copy()
+                i, j = swapped.index(a), swapped.index(b)
+                swapped[i], swapped[j] = swapped[j], swapped[i]
+                order = tuple(swapped)
+                if order not in known:
+                    candidates[order] = None
+                if len(candidates) >= capacity:
+                    break
+        for order in permutations(prefix):
+            if len(candidates) >= capacity:
+                break
+            if order not in known:
+                candidates[order] = None
+        for order in candidates:
+            outcomes_by_seed = [trial(list(order), seed) for seed in seeds]
+            result["orders"].append(
+                {
+                    "order": list(order),
+                    "outcomes": outcomes_by_seed,
+                    "verdict": order_verdict(outcomes_by_seed),
+                }
+            )
+    result["trials"] = len(result["orders"]) * len(seeds)
     for before, after in rules:
         result["rules"].append(
             {
@@ -217,7 +278,7 @@ def challenge_orders(discovery, budget, trial, *, compound=False):
         ]
     result["status"] = (
         "tested"
-        if candidates
+        if result["orders"]
         else "no_unseen_orders"
         if discovery["complete"]
         else "insufficient_budget"
@@ -306,6 +367,7 @@ def isolate(
     permutation_budget=0,
     challenge_budget=0,
     compound=False,
+    adaptive=False,
 ):
     report, digest = load_report(source)
     expected = signature(report, parent, test)
@@ -443,7 +505,11 @@ def isolate(
                             result["status"] = "challenging_orders"
                             save()
                             result["challenge"] = challenge_orders(
-                                result["permutations"], challenge_budget, trial, compound=compound
+                                result["permutations"],
+                                challenge_budget,
+                                trial,
+                                compound=compound,
+                                adaptive=adaptive,
                             )
                         result["status"] = "confirmed"
     except (OSError, ValueError, TypeError, subprocess.SubprocessError) as exc:
@@ -491,7 +557,14 @@ def main():
         action="store_true",
         help="challenge two precedence conditions joined by AND or OR",
     )
+    parser.add_argument(
+        "--adaptive-challenge",
+        action="store_true",
+        help="prioritize rule disagreements and uncovered truth patterns (up to seven cases)",
+    )
     args = parser.parse_args()
+    if args.adaptive_challenge and not args.challenge_budget:
+        parser.error("--adaptive-challenge requires --challenge-budget")
     if args.compound_rules and not args.challenge_budget:
         parser.error("--compound-rules requires --challenge-budget")
     if args.challenge_budget < 0 or (args.challenge_budget and not args.permutation_budget):
@@ -521,6 +594,7 @@ def main():
             permutation_budget=args.permutation_budget,
             challenge_budget=args.challenge_budget,
             compound=args.compound_rules,
+            adaptive=args.adaptive_challenge,
         )
     except (OSError, ValueError, TypeError, subprocess.SubprocessError) as exc:
         print(str(exc), file=sys.stderr)
