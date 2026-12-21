@@ -6,7 +6,7 @@ import math
 import os
 import subprocess
 import sys
-from itertools import chain, permutations
+from itertools import chain, combinations, permutations
 from pathlib import Path
 
 from embodied_agent.ci_comparison import failure_events, load_report, outcomes, traceback_digest
@@ -86,6 +86,103 @@ def order_controls(prefix, seeds, budget, trial):
     }
 
 
+def order_verdict(values):
+    if all(value == "reproduced" for value in values):
+        return "reproduced"
+    if all(value == "passed" for value in values):
+        return "passed"
+    return "mixed" if set(values) <= {"passed", "reproduced"} else "inconclusive"
+
+
+def challenge_orders(discovery, budget, trial):
+    """Freeze single precedence rules before testing them on unseen orders."""
+    rows = discovery["orders"]
+    seeds = discovery["seeds"]
+    prefix = rows[0]["order"]
+    known = {tuple(row["order"]) for row in rows}
+    stable = [row for row in rows if row["verdict"] in ("passed", "reproduced")]
+    result = {"budget": budget, "trials": 0, "rules": [], "orders": []}
+    if {row["verdict"] for row in stable} != {"passed", "reproduced"}:
+        result["status"] = "missing_contrast"
+        return result
+    positions = [
+        ({case: i for i, case in enumerate(row["order"])}, row["verdict"] == "reproduced")
+        for row in stable
+    ]
+    # The original prefix always reproduces, so it determines each direction.
+    rules = [
+        (a, b)
+        for a, b in combinations(prefix, 2)
+        if all((pos[a] < pos[b]) == failed for pos, failed in positions)
+    ]
+    if not rules:
+        result["status"] = "no_single_pair_fits"
+        return result
+    capacity = budget // len(seeds)
+    # Swap candidate endpoints in both directions before filling the remaining budget.
+    candidates = {}
+    for a, b in rules:
+        if len(candidates) >= capacity:
+            break
+        for base in (prefix, list(reversed(prefix))):
+            swapped = base.copy()
+            i, j = swapped.index(a), swapped.index(b)
+            swapped[i], swapped[j] = swapped[j], swapped[i]
+            order = tuple(swapped)
+            if order not in known:
+                candidates[order] = None
+            if len(candidates) >= capacity:
+                break
+    for order in permutations(prefix):
+        if len(candidates) >= capacity:
+            break
+        if order not in known:
+            candidates[order] = None
+    for order in candidates:
+        outcomes_by_seed = [trial(list(order), seed) for seed in seeds]
+        result["orders"].append(
+            {
+                "order": list(order),
+                "outcomes": outcomes_by_seed,
+                "verdict": order_verdict(outcomes_by_seed),
+            }
+        )
+    result["trials"] = len(candidates) * len(seeds)
+    for before, after in rules:
+        mismatches = []
+        confirmed = {"passed": 0, "reproduced": 0}
+        for index, row in enumerate(result["orders"]):
+            order = row["order"]
+            predicted = "reproduced" if order.index(before) < order.index(after) else "passed"
+            if row["verdict"] in confirmed:
+                if row["verdict"] == predicted:
+                    confirmed[predicted] += 1
+                else:
+                    mismatches.append(index)
+        status = "insufficient_evidence"
+        if mismatches:
+            status = "refuted"
+        elif all(confirmed.values()) and sum(confirmed.values()) == len(candidates):
+            status = "supported"
+        result["rules"].append(
+            {
+                "before": before,
+                "after": after,
+                "status": status,
+                "matched": confirmed,
+                "counterexample_indices": mismatches,
+            }
+        )
+    result["status"] = (
+        "tested"
+        if candidates
+        else "no_unseen_orders"
+        if discovery["complete"]
+        else "insufficient_budget"
+    )
+    return result
+
+
 def explore_orders(prefix, controls, budget, trial):
     """Reuse paired controls and spend additional trials only on unseen orders."""
     seeds = [row["seed"] for row in controls["controls"]]
@@ -111,16 +208,11 @@ def explore_orders(prefix, controls, budget, trial):
     reproductions = []
     passes = set()
     for order, values in known.items():
-        if all(value == "reproduced" for value in values):
-            verdict = "reproduced"
+        verdict = order_verdict(values)
+        if verdict == "reproduced":
             reproductions.append(order)
-        elif all(value == "passed" for value in values):
-            verdict = "passed"
+        elif verdict == "passed":
             passes.add(order)
-        elif set(values) <= {"passed", "reproduced"}:
-            verdict = "mixed"
-        else:
-            verdict = "inconclusive"
         outcomes_by_order.append({"order": list(order), "outcomes": values, "verdict": verdict})
 
     # An adjacent swap leaves every other pairwise ordering intact.
@@ -170,6 +262,7 @@ def isolate(
     control_seeds=0,
     control_budget=60,
     permutation_budget=0,
+    challenge_budget=0,
 ):
     report, digest = load_report(source)
     expected = signature(report, parent, test)
@@ -303,6 +396,12 @@ def isolate(
                         result["permutations"] = explore_orders(
                             best, controls, permutation_budget, trial
                         )
+                        if challenge_budget:
+                            result["status"] = "challenging_orders"
+                            save()
+                            result["challenge"] = challenge_orders(
+                                result["permutations"], challenge_budget, trial
+                            )
                         result["status"] = "confirmed"
     except (OSError, ValueError, TypeError, subprocess.SubprocessError) as exc:
         result.update(status="incomplete", error=str(exc))
@@ -338,7 +437,15 @@ def main():
         default=0,
         help="additional process budget for complete cross-seed order comparisons",
     )
+    parser.add_argument(
+        "--challenge-budget",
+        type=int,
+        default=0,
+        help="extra process budget to challenge discovered order rules on unseen permutations",
+    )
     args = parser.parse_args()
+    if args.challenge_budget < 0 or (args.challenge_budget and not args.permutation_budget):
+        parser.error("a positive challenge budget requires --permutation-budget")
     if args.permutation_budget < 0 or (args.permutation_budget and not args.control_seeds):
         parser.error("a positive permutation budget requires --control-seeds")
     if (
@@ -362,6 +469,7 @@ def main():
             control_seeds=args.control_seeds,
             control_budget=args.control_budget,
             permutation_budget=args.permutation_budget,
+            challenge_budget=args.challenge_budget,
         )
     except (OSError, ValueError, TypeError, subprocess.SubprocessError) as exc:
         print(str(exc), file=sys.stderr)
@@ -373,6 +481,7 @@ def main():
                 "trials": len(result["trials"]),
                 "reduced_prefix": result.get("reduced_prefix"),
                 "order_controls": result.get("order_controls"),
+                "challenge": result.get("challenge"),
                 "consistent_pairs": [
                     [pair["before"], pair["after"]]
                     for pair in result.get("permutations", {}).get("adjacent_contrasts", [])

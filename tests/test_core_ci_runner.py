@@ -624,3 +624,35 @@ class SubtestRecheckTests(unittest.TestCase):
         self.assertEqual(
             {item["verdict"] for item in report["orders"]}, {"mixed", "inconclusive", "reproduced"}
         )
+
+    def test_order_challenge_rejects_spurious_rules_on_disjoint_orders(self):
+        from scripts.isolate_test_order import challenge_orders, explore_orders, order_controls
+
+        prefix = list("abcd")
+
+        def trial(order, seed):
+            return (
+                "reproduced"
+                if len(order) == 4 and order.index("a") < order.index("c")
+                else "passed"
+            )
+
+        discovery = explore_orders(prefix, order_controls(prefix, [41, 42], 18, trial), 2, trial)
+        checked = challenge_orders(discovery, 38, trial)
+        initial = {tuple(row["order"]) for row in discovery["orders"]}
+        new = {tuple(row["order"]) for row in checked["orders"]}
+        self.assertTrue(initial.isdisjoint(new))
+        self.assertEqual(len(initial | new), 24)
+        self.assertEqual(checked["trials"], 38)
+        rules = {(row["before"], row["after"]): row for row in checked["rules"]}
+        self.assertEqual(rules["a", "c"]["status"], "supported")
+        for pair in (("a", "d"), ("b", "d")):
+            self.assertEqual(rules[pair]["status"], "refuted")
+            self.assertTrue(rules[pair]["counterexample_indices"])
+        limited = challenge_orders(discovery, 1, trial)
+        self.assertEqual(limited["trials"], 0)
+        self.assertEqual(limited["status"], "insufficient_budget")
+        mixed = challenge_orders(
+            discovery, 38, lambda order, seed: "passed" if seed == 41 else "reproduced"
+        )
+        self.assertTrue(all(row["status"] == "insufficient_evidence" for row in mixed["rules"]))
