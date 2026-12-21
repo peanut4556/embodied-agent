@@ -656,3 +656,46 @@ class SubtestRecheckTests(unittest.TestCase):
             discovery, 38, lambda order, seed: "passed" if seed == 41 else "reproduced"
         )
         self.assertTrue(all(row["status"] == "insufficient_evidence" for row in mixed["rules"]))
+
+    def test_compound_rules_require_disjoint_validation_and_all_truth_patterns(self):
+        from scripts.isolate_test_order import challenge_orders, explore_orders, order_controls
+
+        prefix = list("abcd")
+        for operator, predicate in (("and", all), ("or", any)):
+
+            def trial(order, seed, predicate=predicate):
+                if len(order) < 4:
+                    return "passed"
+                conditions = (
+                    order.index("a") < order.index("b"),
+                    order.index("c") < order.index("d"),
+                )
+                return "reproduced" if predicate(conditions) else "passed"
+
+            discovery = explore_orders(prefix, order_controls(prefix, [1, 2], 18, trial), 2, trial)
+            result = challenge_orders(discovery, 38, trial, compound=True)
+            supported = [row for row in result["compound_rules"] if row["status"] == "supported"]
+            self.assertEqual(len(supported), 1)
+            self.assertEqual(supported[0]["operator"], operator)
+            self.assertEqual(supported[0]["conditions"], [["a", "b"], ["c", "d"]])
+            self.assertEqual(supported[0]["tested_patterns"], 4)
+            self.assertEqual(sum(supported[0]["matched"].values()), 19)
+            limited = challenge_orders(discovery, 6, trial, compound=True)
+            self.assertFalse(any(row["status"] == "supported" for row in limited["compound_rules"]))
+
+    def test_compound_rules_cover_reversed_conditions_and_uncertain_evidence(self):
+        from scripts.isolate_test_order import evaluate_rule, fit_compound_rules
+
+        pairs = [("a", "b"), ("d", "c")]
+        rows = []
+        positions = []
+        for order in ("abcd", "abdc", "bacd", "badc"):
+            pos = {name: i for i, name in enumerate(order)}
+            failed = pos["a"] < pos["b"] or pos["d"] < pos["c"]
+            positions.append((pos, failed))
+            rows.append({"order": order, "verdict": "reproduced" if failed else "passed"})
+        self.assertIn(("or", *pairs), fit_compound_rules(list("abcd"), positions))
+        rows.append({"order": "adbc", "verdict": "mixed"})
+        self.assertEqual(evaluate_rule(rows, "or", pairs)["status"], "insufficient_evidence")
+        rows[-1]["verdict"] = "passed"
+        self.assertEqual(evaluate_rule(rows, "or", pairs)["counterexample_indices"], [4])

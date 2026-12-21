@@ -94,8 +94,55 @@ def order_verdict(values):
     return "mixed" if set(values) <= {"passed", "reproduced"} else "inconclusive"
 
 
-def challenge_orders(discovery, budget, trial):
-    """Freeze single precedence rules before testing them on unseen orders."""
+def fit_compound_rules(prefix, positions):
+    """Fit both directions of each comparison using one bit per stable order."""
+    mask = (1 << len(positions)) - 1
+    failures = sum(1 << index for index, (_, failed) in enumerate(positions) if failed)
+    comparisons = {}
+    for left, right in combinations(prefix, 2):
+        bits = sum(1 << index for index, (pos, _) in enumerate(positions) if pos[left] < pos[right])
+        comparisons[left, right] = bits
+        comparisons[right, left] = mask ^ bits
+    rules = []
+    for (first, a), (second, b) in combinations(comparisons.items(), 2):
+        if a & b == failures:
+            rules.append(("and", first, second))
+        if a | b == failures:
+            rules.append(("or", first, second))
+    return rules
+
+
+def evaluate_rule(rows, operator, pairs):
+    matches = {"passed": 0, "reproduced": 0}
+    counterexamples = []
+    patterns = set()
+    for index, row in enumerate(rows):
+        if row["verdict"] not in matches:
+            continue
+        order = row["order"]
+        conditions = tuple(order.index(a) < order.index(b) for a, b in pairs)
+        patterns.add(conditions)
+        failed = any(conditions) if operator == "or" else all(conditions)
+        predicted = "reproduced" if failed else "passed"
+        if predicted == row["verdict"]:
+            matches[predicted] += 1
+        else:
+            counterexamples.append(index)
+    status = "insufficient_evidence"
+    if counterexamples:
+        status = "refuted"
+    elif len(patterns) == 2 ** len(pairs) and sum(matches.values()) == len(rows):
+        status = "supported"
+    return {
+        "status": status,
+        "matched": matches,
+        "counterexample_indices": counterexamples,
+        "tested_patterns": len(patterns),
+    }
+
+
+def challenge_orders(discovery, budget, trial, *, compound=False):
+    """Freeze precedence rules before testing them on unseen orders."""
     rows = discovery["orders"]
     seeds = discovery["seeds"]
     prefix = rows[0]["order"]
@@ -115,8 +162,11 @@ def challenge_orders(discovery, budget, trial):
         for a, b in combinations(prefix, 2)
         if all((pos[a] < pos[b]) == failed for pos, failed in positions)
     ]
-    if not rules:
-        result["status"] = "no_single_pair_fits"
+    if compound and len(prefix) > 10:
+        raise ValueError("compound search supports up to 10 reduced cases")
+    combined = fit_compound_rules(prefix, positions) if compound else []
+    if not rules and not combined:
+        result["status"] = "no_rule_fits" if compound else "no_single_pair_fits"
         return result
     capacity = budget // len(seeds)
     # Swap candidate endpoints in both directions before filling the remaining budget.
@@ -149,30 +199,22 @@ def challenge_orders(discovery, budget, trial):
         )
     result["trials"] = len(candidates) * len(seeds)
     for before, after in rules:
-        mismatches = []
-        confirmed = {"passed": 0, "reproduced": 0}
-        for index, row in enumerate(result["orders"]):
-            order = row["order"]
-            predicted = "reproduced" if order.index(before) < order.index(after) else "passed"
-            if row["verdict"] in confirmed:
-                if row["verdict"] == predicted:
-                    confirmed[predicted] += 1
-                else:
-                    mismatches.append(index)
-        status = "insufficient_evidence"
-        if mismatches:
-            status = "refuted"
-        elif all(confirmed.values()) and sum(confirmed.values()) == len(candidates):
-            status = "supported"
         result["rules"].append(
             {
                 "before": before,
                 "after": after,
-                "status": status,
-                "matched": confirmed,
-                "counterexample_indices": mismatches,
+                **evaluate_rule(result["orders"], "single", [(before, after)]),
             }
         )
+    if compound:
+        result["compound_rules"] = [
+            {
+                "operator": operator,
+                "conditions": [list(first), list(second)],
+                **evaluate_rule(result["orders"], operator, [first, second]),
+            }
+            for operator, first, second in combined
+        ]
     result["status"] = (
         "tested"
         if candidates
@@ -263,6 +305,7 @@ def isolate(
     control_budget=60,
     permutation_budget=0,
     challenge_budget=0,
+    compound=False,
 ):
     report, digest = load_report(source)
     expected = signature(report, parent, test)
@@ -400,7 +443,7 @@ def isolate(
                             result["status"] = "challenging_orders"
                             save()
                             result["challenge"] = challenge_orders(
-                                result["permutations"], challenge_budget, trial
+                                result["permutations"], challenge_budget, trial, compound=compound
                             )
                         result["status"] = "confirmed"
     except (OSError, ValueError, TypeError, subprocess.SubprocessError) as exc:
@@ -443,7 +486,14 @@ def main():
         default=0,
         help="extra process budget to challenge discovered order rules on unseen permutations",
     )
+    parser.add_argument(
+        "--compound-rules",
+        action="store_true",
+        help="challenge two precedence conditions joined by AND or OR",
+    )
     args = parser.parse_args()
+    if args.compound_rules and not args.challenge_budget:
+        parser.error("--compound-rules requires --challenge-budget")
     if args.challenge_budget < 0 or (args.challenge_budget and not args.permutation_budget):
         parser.error("a positive challenge budget requires --permutation-budget")
     if args.permutation_budget < 0 or (args.permutation_budget and not args.control_seeds):
@@ -470,6 +520,7 @@ def main():
             control_budget=args.control_budget,
             permutation_budget=args.permutation_budget,
             challenge_budget=args.challenge_budget,
+            compound=args.compound_rules,
         )
     except (OSError, ValueError, TypeError, subprocess.SubprocessError) as exc:
         print(str(exc), file=sys.stderr)
