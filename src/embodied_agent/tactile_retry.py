@@ -17,7 +17,16 @@ def corrected_target(vision, edges):
     return (center, vision[1], vision[2])
 
 
-def probe(world, vision, *, stop=lambda: False, observe=None, fast_release=True):
+def probe(
+    world,
+    vision,
+    *,
+    stop=lambda: False,
+    observe=None,
+    fast_release=True,
+    compliant=False,
+    guide=None,
+):
     if world.active:
         raise ValueError("busy world")
     if (
@@ -29,6 +38,13 @@ def probe(world, vision, *, stop=lambda: False, observe=None, fast_release=True)
         )
     ):
         return {"status": "invalid_vision", "target": None, "edges": [], "seconds": 0.0}
+    if guide is not None and (
+        not compliant
+        or not math.isfinite(guide)
+        or not 0.20 <= guide <= 0.49
+        or abs(guide - vision[0]) > 0.08
+    ):
+        raise ValueError("invalid probe guide")
     model, data = world.model, world.data
     fingers = {model.geom(name).id for name in ("finger_left", "finger_right")}
     start = data.time
@@ -62,14 +78,17 @@ def probe(world, vision, *, stop=lambda: False, observe=None, fast_release=True)
 
     if contact():
         return finish("initial_contact")
+    center = vision[0] if guide is None else guide
+    radius = 0.15
     for side in (1, -1):
-        outer = max(0.20, vision[0] - 0.15) if side == 1 else min(0.50, vision[0] + 0.15)
-        limit = min(0.50, max(0.20, vision[0] + side * 0.05))
+        outer = max(0.20, center - radius) if side == 1 else min(0.50, center + radius)
+        limit = min(0.50, max(0.20, center + side * 0.05))
+        height = 0.030 if compliant else 0.055
         for phase, x, z, duration in [
             ("approach", outer, 0.16, 1.1),
-            ("lower", outer, 0.055, 0.8),
-            ("scan", limit, 0.055, abs(outer - limit) / 0.04),
-            ("retreat", outer, 0.055, 0.8),
+            ("lower", outer, height, 0.8),
+            ("scan", limit, height, abs(outer - limit) / (0.024 if compliant else 0.04)),
+            ("retreat", outer, height, 0.8),
             ("lift", outer, 0.16, 0.8),
         ]:
             origin = data.site("tip").xpos[[0, 2]].copy()
@@ -91,6 +110,9 @@ def probe(world, vision, *, stop=lambda: False, observe=None, fast_release=True)
                     t = t * t * (3 - 2 * t)
                 target = origin + (np.array([x, z]) - origin) * t
                 data.ctrl[:3] = world.ik(*target)
+                if compliant and phase == "scan":
+                    # Keep the original damping and reduce position feedback during search.
+                    data.ctrl[:3] = data.qpos[:3] + 0.35 * (data.ctrl[:3] - data.qpos[:3])
                 data.ctrl[3:] = 0
                 mujoco.mj_step(model, data)
                 if observe:

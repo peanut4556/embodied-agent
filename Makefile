@@ -1580,3 +1580,11 @@ tactile-retry-test:
 
 tactile-retry-evaluate:
 	PYTHONPATH=src:. .venv/bin/python scripts/evaluate_tactile_retry.py --output "$(TACTILE_RETRY_OUTPUT)"
+
+GUIDED_RETRY_OUTPUT ?= outputs/evaluations/guided-retry
+.PHONY: guided-retry-test guided-retry-evaluate
+guided-retry-test:
+	PYTHONPATH=src:. .venv/bin/python -m unittest discover -s tests/physics -p 'test_guided_retry.py' -v
+
+guided-retry-evaluate:
+	PYTHONPATH=src:. .venv/bin/python scripts/evaluate_guided_retry.py --output "$(GUIDED_RETRY_OUTPUT)"

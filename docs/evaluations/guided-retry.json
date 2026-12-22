@@ -1,0 +1,186 @@
+{
+  "v2": {
+    "clean": {
+      "cases": 20,
+      "eligible": 20,
+      "initial": 0,
+      "probed": 0,
+      "abstained": 0,
+      "vision": 20,
+      "reference": 20,
+      "selected": 20,
+      "original": 16,
+      "original_metrics": {
+        "peak_n": 18.897409465938914,
+        "peak_mm": 0.5102124956326026,
+        "force_stops": 4,
+        "total_seconds": 194.11400000003277
+      },
+      "soft": 20,
+      "soft_metrics": {
+        "peak_n": 4.401987559937437,
+        "peak_mm": 0.15891742623658636,
+        "force_stops": 0,
+        "total_seconds": 280.4680000000115
+      },
+      "selected_metrics": {
+        "peak_n": null,
+        "peak_mm": null,
+        "force_stops": 0,
+        "total_seconds": 0
+      }
+    },
+    "drift": {
+      "cases": 20,
+      "eligible": 20,
+      "initial": 0,
+      "probed": 0,
+      "abstained": 0,
+      "vision": 5,
+      "reference": 20,
+      "selected": 20,
+      "original": 19,
+      "original_metrics": {
+        "peak_n": 15.973777358387213,
+        "peak_mm": 0.4380831203571486,
+        "force_stops": 1,
+        "total_seconds": 213.16800000003906
+      },
+      "soft": 20,
+      "soft_metrics": {
+        "peak_n": 5.801323195868829,
+        "peak_mm": 0.15923582398618596,
+        "force_stops": 0,
+        "total_seconds": 279.24800000001215
+      },
+      "selected_metrics": {
+        "peak_n": null,
+        "peak_mm": null,
+        "force_stops": 0,
+        "total_seconds": 0
+      }
+    },
+    "local_only": {
+      "cases": 20,
+      "eligible": 20,
+      "initial": 0,
+      "probed": 18,
+      "abstained": 0,
+      "vision": 2,
+      "reference": 2,
+      "selected": 18,
+      "original": 19,
+      "original_metrics": {
+        "peak_n": 14.99152782940589,
+        "peak_mm": 0.32322358913702814,
+        "force_stops": 1,
+        "total_seconds": 213.94000000003908
+      },
+      "soft": 20,
+      "soft_metrics": {
+        "peak_n": 4.4656237980449305,
+        "peak_mm": 0.15846940810360532,
+        "force_stops": 0,
+        "total_seconds": 273.6020000000153
+      },
+      "selected_metrics": {
+        "peak_n": 4.4656237980449305,
+        "peak_mm": 0.15846940810360532,
+        "force_stops": 0,
+        "total_seconds": 247.2640000000132
+      }
+    }
+  },
+  "validation": {
+    "clean": {
+      "cases": 20,
+      "eligible": 17,
+      "initial": 1,
+      "probed": 0,
+      "abstained": 0,
+      "vision": 18,
+      "reference": 18,
+      "selected": 18,
+      "original": 18,
+      "original_metrics": {
+        "peak_n": 9.127988783450308,
+        "peak_mm": 0.5271048694537166,
+        "force_stops": 0,
+        "total_seconds": 188.86800000003646
+      },
+      "soft": 18,
+      "soft_metrics": {
+        "peak_n": 2.9068484109861528,
+        "peak_mm": 0.17504254589893417,
+        "force_stops": 0,
+        "total_seconds": 235.4740000000114
+      },
+      "selected_metrics": {
+        "peak_n": null,
+        "peak_mm": null,
+        "force_stops": 0,
+        "total_seconds": 0
+      }
+    },
+    "drift": {
+      "cases": 20,
+      "eligible": 17,
+      "initial": 1,
+      "probed": 1,
+      "abstained": 0,
+      "vision": 4,
+      "reference": 18,
+      "selected": 18,
+      "original": 16,
+      "original_metrics": {
+        "peak_n": 16.156004606153555,
+        "peak_mm": 0.3952353557232432,
+        "force_stops": 2,
+        "total_seconds": 169.54400000003093
+      },
+      "soft": 18,
+      "soft_metrics": {
+        "peak_n": 2.5615818808172355,
+        "peak_mm": 0.16246332910689743,
+        "force_stops": 0,
+        "total_seconds": 236.67800000001074
+      },
+      "selected_metrics": {
+        "peak_n": 2.1743962301583513,
+        "peak_mm": 0.011227486594496877,
+        "force_stops": 0,
+        "total_seconds": 15.054000000000004
+      }
+    },
+    "local_only": {
+      "cases": 20,
+      "eligible": 17,
+      "initial": 1,
+      "probed": 17,
+      "abstained": 0,
+      "vision": 2,
+      "reference": 2,
+      "selected": 18,
+      "original": 16,
+      "original_metrics": {
+        "peak_n": 13.989382875608115,
+        "peak_mm": 0.4086018859422566,
+        "force_stops": 2,
+        "total_seconds": 170.42400000003065
+      },
+      "soft": 18,
+      "soft_metrics": {
+        "peak_n": 2.2330192213101245,
+        "peak_mm": 0.18193416347550778,
+        "force_stops": 0,
+        "total_seconds": 226.46200000001625
+      },
+      "selected_metrics": {
+        "peak_n": 2.2330192213101245,
+        "peak_mm": 0.18193416347550778,
+        "force_stops": 0,
+        "total_seconds": 226.46200000001625
+      }
+    }
+  }
+}
