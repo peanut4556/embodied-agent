@@ -1552,3 +1552,15 @@ CI_REPORT_DIR ?= outputs/ci/test-results
 .PHONY: ci-report
 ci-report:
 	PYTHONPATH=src:.:tests:tests/physics $(CI_PYTHON) scripts/run_core_ci.py --output $(CI_REPORT_DIR)
+
+GRASP_RETRY_OUTPUT ?= outputs/evaluations/grasp-retry
+.PHONY: grasp-retry-test grasp-retry-evaluate
+grasp-retry-test:
+	PYTHONPATH=src:. .venv/bin/python -m unittest discover -s tests/physics -p 'test_grasp_retry.py' -v
+
+grasp-retry-evaluate:
+	PYTHONPATH=src:. .venv/bin/python scripts/evaluate_grasp_retry.py --output "$(GRASP_RETRY_OUTPUT)"
+
+.PHONY: grasp-retry-validate
+grasp-retry-validate:
+	PYTHONPATH=src:. .venv/bin/python scripts/validate_grasp_retry.py --training "$(GRASP_RETRY_OUTPUT)/training.json" --output "$(GRASP_RETRY_OUTPUT)/continuous.json"

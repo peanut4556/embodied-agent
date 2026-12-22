@@ -1,0 +1,164 @@
+{
+  "report": {
+    "mujoco": "3.3.7",
+    "weights": [
+      0.0,
+      0.25,
+      0.5,
+      0.75,
+      1.0
+    ],
+    "policy": {
+      "near": {
+        "samples": 24,
+        "scores": [
+          0,
+          5,
+          15,
+          18,
+          24
+        ],
+        "index": 4
+      },
+      "wide": {
+        "samples": 12,
+        "scores": [
+          0,
+          6,
+          12,
+          10,
+          0
+        ],
+        "index": 2
+      }
+    },
+    "scores": {
+      "cases": 96,
+      "eligible": 62,
+      "initial": 25,
+      "learned": 87,
+      "fixed": {
+        "0.0": {
+          "success": 25,
+          "rescued": 62,
+          "regressed": 0
+        },
+        "0.25": {
+          "success": 45,
+          "rescued": 42,
+          "regressed": 0
+        },
+        "0.5": {
+          "success": 71,
+          "rescued": 16,
+          "regressed": 0
+        },
+        "0.75": {
+          "success": 75,
+          "rescued": 12,
+          "regressed": 0
+        },
+        "1.0": {
+          "success": 63,
+          "rescued": 24,
+          "regressed": 0
+        }
+      }
+    }
+  },
+  "stress": {
+    "scores": {
+      "cases": 24,
+      "eligible": 20,
+      "initial": 0,
+      "learned": 9,
+      "fixed": {
+        "0.0": {
+          "success": 0,
+          "rescued": 9,
+          "regressed": 0
+        },
+        "0.25": {
+          "success": 8,
+          "rescued": 1,
+          "regressed": 0
+        },
+        "0.5": {
+          "success": 8,
+          "rescued": 1,
+          "regressed": 0
+        },
+        "0.75": {
+          "success": 0,
+          "rescued": 9,
+          "regressed": 0
+        },
+        "1.0": {
+          "success": 1,
+          "rescued": 8,
+          "regressed": 0
+        }
+      }
+    }
+  },
+  "continuous": {
+    "training_sha256": "1785141160ea4da7d6910ac4a48d5a92384c6b3013d27f5787d720484028f318",
+    "policy": {
+      "near": {
+        "samples": 24,
+        "scores": [
+          0,
+          5,
+          15,
+          18,
+          24
+        ],
+        "index": 4
+      },
+      "wide": {
+        "samples": 12,
+        "scores": [
+          0,
+          6,
+          12,
+          10,
+          0
+        ],
+        "index": 2
+      }
+    },
+    "scores": {
+      "cases": 48,
+      "eligible": 37,
+      "initial": 4,
+      "learned": 36,
+      "fixed": {
+        "0.0": {
+          "success": 4,
+          "rescued": 32,
+          "regressed": 0
+        },
+        "0.25": {
+          "success": 16,
+          "rescued": 20,
+          "regressed": 0
+        },
+        "0.5": {
+          "success": 31,
+          "rescued": 5,
+          "regressed": 0
+        },
+        "0.75": {
+          "success": 28,
+          "rescued": 8,
+          "regressed": 0
+        },
+        "1.0": {
+          "success": 21,
+          "rescued": 15,
+          "regressed": 0
+        }
+      }
+    }
+  }
+}
