@@ -1564,3 +1564,11 @@ grasp-retry-evaluate:
 .PHONY: grasp-retry-validate
 grasp-retry-validate:
 	PYTHONPATH=src:. .venv/bin/python scripts/validate_grasp_retry.py --training "$(GRASP_RETRY_OUTPUT)/training.json" --output "$(GRASP_RETRY_OUTPUT)/continuous.json"
+
+ACTIVE_RETRY_OUTPUT ?= outputs/evaluations/active-retry
+.PHONY: active-retry-test active-retry-evaluate
+active-retry-test:
+	PYTHONPATH=src:. .venv/bin/python -m unittest discover -s tests/physics -p 'test_active_retry.py' -v
+
+active-retry-evaluate:
+	PYTHONPATH=src:. .venv/bin/python scripts/evaluate_active_retry.py --training "$(GRASP_RETRY_OUTPUT)/training.json" --output "$(ACTIVE_RETRY_OUTPUT)"

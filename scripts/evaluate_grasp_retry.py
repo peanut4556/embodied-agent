@@ -40,6 +40,8 @@ def scenes(training, stress=False):
 
 class EstimatedWorld(PhysicsWorld):
     def locate_block(self):
+        if isinstance(self.estimate, tuple):
+            return np.array(self.estimate)
         return np.array([self.estimate, 0.0, 0.025])
 
 
@@ -72,23 +74,29 @@ def execute(world, estimate):
     }
 
 
+def first_attempt(world, case):
+    a = math.radians(case["yaw"]) / 2
+    world.data.qpos[5:] = [case["x"], case["y"], 0.026, math.cos(a), 0, 0, math.sin(a)]
+    world.data.qvel[5:] = 0
+    mujoco.mj_forward(world.model, world.data)
+    mujoco.mj_step(world.model, world.data, nstep=100)
+    primary, _ = case["estimates"]
+    initial = execute(world, primary)
+    eligible = (
+        initial["action"] == "pick"
+        and not world.holding
+        and not initial["quality"]["stable_grasp_observed"]
+    )
+    row = {**case, "initial": initial, "eligible": eligible}
+    return row
+
+
 def run(case, policy=None):
     world = EstimatedWorld(perception="rgbd")
     try:
-        a = math.radians(case["yaw"]) / 2
-        world.data.qpos[5:] = [case["x"], case["y"], 0.026, math.cos(a), 0, 0, math.sin(a)]
-        world.data.qvel[5:] = 0
-        mujoco.mj_forward(world.model, world.data)
-        mujoco.mj_step(world.model, world.data, nstep=100)
+        row = first_attempt(world, case)
         primary, secondary = case["estimates"]
-        initial = execute(world, primary)
-        eligible = (
-            initial["action"] == "pick"
-            and not world.holding
-            and not initial["quality"]["stable_grasp_observed"]
-        )
-        row = {**case, "initial": initial, "eligible": eligible}
-        if not eligible:
+        if not row["eligible"]:
             return row
         selected = retry_index(policy, primary, secondary) if policy is not None else None
         snapshot = world.data

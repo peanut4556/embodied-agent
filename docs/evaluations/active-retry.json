@@ -1,0 +1,148 @@
+{
+  "mujoco": "3.3.7",
+  "policy": {
+    "near": {
+      "samples": 24,
+      "scores": [
+        0,
+        5,
+        15,
+        18,
+        24
+      ],
+      "index": 4
+    },
+    "wide": {
+      "samples": 12,
+      "scores": [
+        0,
+        6,
+        12,
+        10,
+        0
+      ],
+      "index": 2
+    }
+  },
+  "scores": {
+    "biased": {
+      "cases": 16,
+      "initial": 0,
+      "eligible": 14,
+      "third_view": 14,
+      "abstained": 0,
+      "baseline": 11,
+      "rescued_vs_baseline": 3,
+      "lost_vs_baseline": 0,
+      "single": 0,
+      "rescued_vs_single": 14,
+      "lost_vs_single": 0,
+      "lateral": 14,
+      "rescued_vs_lateral": 0,
+      "lost_vs_lateral": 0,
+      "active": 14
+    },
+    "blackout": {
+      "cases": 16,
+      "initial": 0,
+      "eligible": 14,
+      "third_view": 14,
+      "abstained": 14,
+      "baseline": 11,
+      "rescued_vs_baseline": 0,
+      "lost_vs_baseline": 11,
+      "single": 0,
+      "rescued_vs_single": 0,
+      "lost_vs_single": 0,
+      "lateral": 0,
+      "rescued_vs_lateral": 0,
+      "lost_vs_lateral": 0,
+      "active": 0
+    },
+    "clean": {
+      "cases": 16,
+      "initial": 0,
+      "eligible": 14,
+      "third_view": 7,
+      "abstained": 0,
+      "baseline": 11,
+      "rescued_vs_baseline": 3,
+      "lost_vs_baseline": 0,
+      "single": 7,
+      "rescued_vs_single": 7,
+      "lost_vs_single": 0,
+      "lateral": 14,
+      "rescued_vs_lateral": 0,
+      "lost_vs_lateral": 0,
+      "active": 14
+    },
+    "common_bias": {
+      "cases": 16,
+      "initial": 0,
+      "eligible": 14,
+      "third_view": 7,
+      "abstained": 0,
+      "baseline": 11,
+      "rescued_vs_baseline": 0,
+      "lost_vs_baseline": 11,
+      "single": 0,
+      "rescued_vs_single": 0,
+      "lost_vs_single": 0,
+      "lateral": 0,
+      "rescued_vs_lateral": 0,
+      "lost_vs_lateral": 0,
+      "active": 0
+    },
+    "left_bias": {
+      "cases": 16,
+      "initial": 0,
+      "eligible": 14,
+      "third_view": 14,
+      "abstained": 7,
+      "baseline": 11,
+      "rescued_vs_baseline": 2,
+      "lost_vs_baseline": 6,
+      "single": 7,
+      "rescued_vs_single": 0,
+      "lost_vs_single": 0,
+      "lateral": 0,
+      "rescued_vs_lateral": 7,
+      "lost_vs_lateral": 0,
+      "active": 7
+    },
+    "missing": {
+      "cases": 16,
+      "initial": 0,
+      "eligible": 14,
+      "third_view": 14,
+      "abstained": 0,
+      "baseline": 11,
+      "rescued_vs_baseline": 3,
+      "lost_vs_baseline": 0,
+      "single": 0,
+      "rescued_vs_single": 14,
+      "lost_vs_single": 0,
+      "lateral": 14,
+      "rescued_vs_lateral": 0,
+      "lost_vs_lateral": 0,
+      "active": 14
+    },
+    "shared": {
+      "cases": 12,
+      "initial": 0,
+      "eligible": 12,
+      "third_view": 6,
+      "abstained": 0,
+      "baseline": 1,
+      "rescued_vs_baseline": 11,
+      "lost_vs_baseline": 0,
+      "single": 6,
+      "rescued_vs_single": 6,
+      "lost_vs_single": 0,
+      "lateral": 12,
+      "rescued_vs_lateral": 0,
+      "lost_vs_lateral": 0,
+      "active": 12
+    }
+  }
+}
