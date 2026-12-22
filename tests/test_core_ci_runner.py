@@ -828,3 +828,111 @@ class SubtestRecheckTests(unittest.TestCase):
         self.assertEqual(missed_order_limit(20, 19), 1)
         self.assertEqual(missed_order_limit(21, 20), 0)
         self.assertEqual(missed_order_limit(5040, 5040), 0)
+
+    def test_repair_hidden_trigger_on_disjoint_holdout(self):
+        from scripts.isolate_test_order import repair_orders
+
+        def trial(order, seed):
+            a, l, m, s = (order.index(k) for k in "alms")
+            return "reproduced" if (a < l and m < s) or (l < m and s < a) else "passed"
+
+        def rows(names):
+            return [{"order": list(o), "verdict": trial(o, 41)} for o in names.split()]
+
+        discovery = {"seeds": [41, 42], "orders": rows("alms lams amls alsm smla")}
+        challenge = {"orders": rows("amsl aslm lasm lmas")}
+        audit = {
+            "orders": rows("slma mlas slam smal asml mals"),
+            "rules": [
+                {"operator": "and", "conditions": [["a", "l"], ["m", "s"]], "status": "refuted"}
+            ],
+        }
+        report = repair_orders(discovery, challenge, audit, 19, 1, trial)
+        (patch,) = report["rules"]
+        self.assertEqual(patch["status"], "improved")
+        self.assertCountEqual(patch["when_all"], [["l", "m"], ["s", "a"]])
+        self.assertEqual(patch["training_errors_fixed"], 2)
+        self.assertEqual(patch["minimal_candidates"], 1)
+        self.assertEqual(len(patch["baseline_errors"]), 4)
+        self.assertEqual(patch["repaired_errors"], [])
+        self.assertEqual(report["trials"], 18)
+        self.assertEqual(
+            len(
+                {
+                    tuple(row["order"])
+                    for phase in (discovery, challenge, audit, report)
+                    for row in phase["orders"]
+                }
+            ),
+            24,
+        )
+        self.assertEqual(
+            repair_orders(discovery, challenge, audit, 1, 1, trial)["status"], "insufficient_budget"
+        )
+        audit["orders"].extend(report["orders"])
+        exhausted = repair_orders(discovery, challenge, audit, 18, 1, trial)
+        self.assertEqual(exhausted["status"], "no_unseen_orders")
+        self.assertEqual(exhausted["rules"][0]["status"], "untested")
+
+    def test_repair_suppresses_false_alarm_and_detects_regression(self):
+        from scripts.isolate_test_order import fit_exception, validate_exception
+
+        base = {"operator": "single", "conditions": [["a", "b"]]}
+        rows = [
+            {"order": list("abc"), "verdict": "reproduced"},
+            {"order": list("acb"), "verdict": "passed"},
+        ]
+        patch = fit_exception(base, rows)
+        self.assertEqual(patch["override"], "passed")
+        self.assertEqual(patch["when_all"], [["c", "b"]])
+        self.assertEqual(validate_exception(base, patch, rows[:1])["status"], "inconclusive")
+        fresh = [{"order": list("cab"), "verdict": "reproduced"}]
+        evidence = validate_exception(base, patch, fresh)
+        self.assertEqual(evidence["regression_indices"], [0])
+        self.assertEqual(evidence["status"], "refuted")
+        fresh[0]["verdict"] = "passed"
+        self.assertEqual(validate_exception(base, patch, fresh)["status"], "improved")
+        fresh.append({"order": list("bac"), "verdict": "mixed"})
+        self.assertEqual(validate_exception(base, patch, fresh)["status"], "inconclusive")
+
+    def test_repair_rejects_opposite_errors_and_excludes_unstable_history(self):
+        from scripts.isolate_test_order import repair_orders
+
+        discovery = {"seeds": [41, 42], "orders": [{"order": list("abc"), "verdict": "reproduced"}]}
+        challenge = {"orders": [{"order": list("cab"), "verdict": "mixed"}]}
+        audit = {
+            "orders": [
+                {"order": list("acb"), "verdict": "passed"},
+                {"order": list("bac"), "verdict": "reproduced"},
+            ],
+            "rules": [{"operator": "single", "conditions": [["a", "b"]], "status": "refuted"}],
+        }
+        report = repair_orders(discovery, challenge, audit, 6, 1, lambda *_: self.fail())
+        self.assertEqual(report["status"], "no_fit")
+        audit["orders"].pop()
+        report = repair_orders(discovery, challenge, audit, 6, 1, lambda *_: "passed")
+        self.assertEqual(report["excluded_unstable"], 1)
+        self.assertEqual(report["population"], 3)
+        self.assertNotIn(list("cab"), [row["order"] for row in report["orders"]])
+        audit["rules"].clear()
+        self.assertEqual(
+            repair_orders(discovery, challenge, audit, 6, 1, lambda *_: self.fail())["status"],
+            "no_refuted_rules",
+        )
+
+    def test_repair_requires_consensus_on_ambiguous_exceptions(self):
+        from scripts.isolate_test_order import fit_exception, validate_exception
+
+        base = {"operator": "single", "conditions": [["a", "b"]]}
+        patch = fit_exception(
+            base,
+            [
+                {"order": list("abc"), "verdict": "reproduced"},
+                {"order": list("cab"), "verdict": "passed"},
+            ],
+        )
+        self.assertEqual(patch["minimal_candidates"], 2)
+        self.assertCountEqual(patch["when_all"], [["c", "a"], ["c", "b"]])
+        report = validate_exception(base, patch, [{"order": list("acb"), "verdict": "reproduced"}])
+        self.assertEqual(report["regression_indices"], [])
+        self.assertEqual(report["status"], "inconclusive")

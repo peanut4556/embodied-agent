@@ -351,6 +351,128 @@ def audit_orders(discovery, challenge, budget, sample_seed, trial):
     return result
 
 
+def fit_exception(rule, rows):
+    """Find the shortest conjunction that fixes every stable error without regressions."""
+    predictions = [
+        predict_order(row["order"], rule["operator"], rule["conditions"])[1] for row in rows
+    ]
+    errors = [i for i, row in enumerate(rows) if row["verdict"] != predictions[i]]
+    targets = {rows[i]["verdict"] for i in errors}
+    if len(targets) != 1:
+        return None
+    target = targets.pop()
+    # Rows already predicted as target cannot be affected by this override.
+    protected = [
+        row["order"]
+        for row, prediction in zip(rows, predictions, strict=True)
+        if prediction != target and row["verdict"] == prediction
+    ]
+    masks = {}
+    for a, b in combinations(rows[errors[0]]["order"], 2):
+        if all(rows[i]["order"].index(a) < rows[i]["order"].index(b) for i in errors):
+            masks[a, b] = sum(
+                1 << i for i, order in enumerate(protected) if order.index(a) < order.index(b)
+            )
+    for width in range(1, 4):
+        fits = []
+        for pairs in combinations(masks, width):
+            hits = (1 << len(protected)) - 1
+            for pair in pairs:
+                hits &= masks[pair]
+            if not hits:
+                fits.append(pairs)
+        if fits:
+            # Apply the override only where every equally short fit agrees.
+            consensus = dict.fromkeys(chain.from_iterable(fits))
+            return {
+                "override": target,
+                "when_all": [list(pair) for pair in consensus],
+                "first_candidate": [list(pair) for pair in fits[0]],
+                "minimal_candidates": len(fits),
+                "training_errors_fixed": len(errors),
+            }
+    return None
+
+
+def validate_exception(base, patch, rows):
+    wins, losses, old_errors, new_errors, unknown = [], [], [], [], []
+    for i, row in enumerate(rows):
+        observed = row["verdict"]
+        if observed not in ("passed", "reproduced"):
+            unknown.append(i)
+            continue
+        order = row["order"]
+        before = predict_order(order, base["operator"], base["conditions"])[1]
+        after = (
+            patch["override"]
+            if all(order.index(a) < order.index(b) for a, b in patch["when_all"])
+            else before
+        )
+        if before != observed:
+            old_errors.append(i)
+        if after != observed:
+            new_errors.append(i)
+        if before != after:
+            (wins if after == observed else losses).append(i)
+    status = "refuted" if new_errors else "inconclusive" if unknown or not wins else "improved"
+    return {
+        "status": status,
+        "baseline_errors": old_errors,
+        "repaired_errors": new_errors,
+        "fixed_indices": wins,
+        "regression_indices": losses,
+        "unstable_indices": unknown,
+    }
+
+
+def repair_orders(discovery, challenge, audit, budget, sample_seed, trial):
+    """Freeze one correction per refuted rule before drawing a fresh holdout."""
+    seeds = discovery["seeds"]
+    history = discovery["orders"] + challenge["orders"] + audit["orders"]
+    stable = [row for row in history if row["verdict"] in ("passed", "reproduced")]
+    result = {
+        "budget": budget,
+        "sample_seed": sample_seed,
+        "seeds": seeds,
+        "trials": 0,
+        "orders": [],
+        "rules": [],
+        "excluded_unstable": len(history) - len(stable),
+    }
+    for index, rule in enumerate(audit["rules"]):
+        if rule["status"] != "refuted":
+            continue
+        patch = fit_exception(rule, stable)
+        result["rules"].append(
+            {
+                "audit_rule_index": index,
+                "status": "untested" if patch else "no_fit",
+                **(patch or {}),
+            }
+        )
+    if not result["rules"]:
+        return {**result, "status": "no_refuted_rules"}
+    candidates = [r for r in result["rules"] if r["status"] == "untested"]
+    if not candidates:
+        return {**result, "status": "no_fit"}
+    used = {tuple(row["order"]) for row in history}
+    pool = [o for o in permutations(history[0]["order"]) if o not in used]
+    result["population"] = len(pool)
+    count = min(len(pool), budget // len(seeds))
+    if not count:
+        return {**result, "status": "insufficient_budget" if pool else "no_unseen_orders"}
+    for order in random.Random(sample_seed).sample(pool, count):
+        values = [trial(list(order), seed) for seed in seeds]
+        result["orders"].append(
+            {"order": list(order), "outcomes": values, "verdict": order_verdict(values)}
+        )
+    result["trials"] = count * len(seeds)
+    for patch in candidates:
+        base = audit["rules"][patch["audit_rule_index"]]
+        patch.update(validate_exception(base, patch, result["orders"]))
+    return {**result, "status": "completed"}
+
+
 def explore_orders(prefix, controls, budget, trial):
     """Reuse paired controls and spend additional trials only on unseen orders."""
     seeds = [row["seed"] for row in controls["controls"]]
@@ -435,6 +557,8 @@ def isolate(
     adaptive=False,
     audit_budget=0,
     audit_seed=0,
+    repair_budget=0,
+    repair_seed=1,
 ):
     report, digest = load_report(source)
     expected = signature(report, parent, test)
@@ -588,6 +712,17 @@ def isolate(
                                     audit_seed,
                                     trial,
                                 )
+                                if repair_budget:
+                                    result["status"] = "repairing_orders"
+                                    save()
+                                    result["repair"] = repair_orders(
+                                        result["permutations"],
+                                        result["challenge"],
+                                        result["audit"],
+                                        repair_budget,
+                                        repair_seed,
+                                        trial,
+                                    )
                         result["status"] = "confirmed"
     except (OSError, ValueError, TypeError, subprocess.SubprocessError) as exc:
         result.update(status="incomplete", error=str(exc))
@@ -648,7 +783,18 @@ def main():
     parser.add_argument(
         "--audit-seed", type=int, default=0, help="reproducible permutation sampling seed"
     )
+    parser.add_argument(
+        "--repair-budget",
+        type=int,
+        default=0,
+        help="fresh trials to validate exception rules learned from audit counterexamples",
+    )
+    parser.add_argument(
+        "--repair-seed", type=int, default=1, help="sampling seed for repair validation"
+    )
     args = parser.parse_args()
+    if args.repair_budget < 0 or (args.repair_budget and not args.audit_budget):
+        parser.error("a positive repair budget requires --audit-budget")
     if args.audit_budget < 0 or (args.audit_budget and not args.adaptive_challenge):
         parser.error("a positive audit budget requires --adaptive-challenge")
     if args.adaptive_challenge and not args.challenge_budget:
@@ -685,6 +831,8 @@ def main():
             adaptive=args.adaptive_challenge,
             audit_budget=args.audit_budget,
             audit_seed=args.audit_seed,
+            repair_budget=args.repair_budget,
+            repair_seed=args.repair_seed,
         )
     except (OSError, ValueError, TypeError, subprocess.SubprocessError) as exc:
         print(str(exc), file=sys.stderr)
@@ -698,6 +846,7 @@ def main():
                 "order_controls": result.get("order_controls"),
                 "challenge": result.get("challenge"),
                 "audit": result.get("audit"),
+                "repair": result.get("repair"),
                 "consistent_pairs": [
                     [pair["before"], pair["after"]]
                     for pair in result.get("permutations", {}).get("adjacent_contrasts", [])
