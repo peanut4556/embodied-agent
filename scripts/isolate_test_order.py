@@ -4,6 +4,7 @@ import argparse
 import json
 import math
 import os
+import random
 import subprocess
 import sys
 from itertools import chain, combinations, permutations
@@ -286,6 +287,70 @@ def challenge_orders(discovery, budget, trial, *, compound=False, adaptive=False
     return result
 
 
+def missed_order_limit(population, sampled):
+    """Largest counterexample count still giving >= 5% chance of zero hits."""
+    total = math.comb(population, sampled)
+    low, high = 0, population - sampled
+    while low < high:
+        mid = (low + high + 1) // 2
+        if 20 * math.comb(population - mid, sampled) >= total:
+            low = mid
+        else:
+            high = mid - 1
+    return low
+
+
+def audit_orders(discovery, challenge, budget, sample_seed, trial):
+    """Freeze the survivors and sample unused permutations without replacement."""
+    rules = [
+        rule
+        for rule in challenge["rules"] + challenge.get("compound_rules", [])
+        if rule["status"] == "supported"
+    ]
+    seeds = discovery["seeds"]
+    result = {"budget": budget, "sample_seed": sample_seed, "orders": [], "rules": [], "trials": 0}
+    if not rules:
+        return {**result, "status": "no_supported_rules"}
+    used = {tuple(row["order"]) for row in discovery["orders"] + challenge["orders"]}
+    pool = [order for order in permutations(discovery["orders"][0]["order"]) if order not in used]
+    result["population"] = len(pool)
+    if not pool:
+        return {**result, "status": "no_unseen_orders"}
+    count = min(len(pool), budget // len(seeds))
+    if not count:
+        return {**result, "status": "insufficient_budget"}
+    result["seeds"] = seeds
+    result["remaining"] = len(pool) - count
+    limit = missed_order_limit(len(pool), count)
+    selected = random.Random(sample_seed).sample(pool, count)
+    for order in selected:
+        outcomes_by_seed = [trial(list(order), seed) for seed in seeds]
+        result["orders"].append(
+            {
+                "order": list(order),
+                "outcomes": outcomes_by_seed,
+                "verdict": order_verdict(outcomes_by_seed),
+            }
+        )
+    result["trials"] = count * len(seeds)
+    for rule in rules:
+        operator = rule.get("operator", "single")
+        pairs = rule["conditions"] if "conditions" in rule else [[rule["before"], rule["after"]]]
+        evidence = evaluate_rule(result["orders"], operator, pairs)
+        if evidence["counterexample_indices"]:
+            status = "refuted"
+        elif sum(evidence["matched"].values()) < count:
+            status = "inconclusive"
+        else:
+            status = "all_sampled_matched"
+            evidence["counterexamples_upper_95"] = limit
+        result["rules"].append(
+            {"operator": operator, "conditions": pairs, **evidence, "status": status}
+        )
+    result["status"] = "completed"
+    return result
+
+
 def explore_orders(prefix, controls, budget, trial):
     """Reuse paired controls and spend additional trials only on unseen orders."""
     seeds = [row["seed"] for row in controls["controls"]]
@@ -368,6 +433,8 @@ def isolate(
     challenge_budget=0,
     compound=False,
     adaptive=False,
+    audit_budget=0,
+    audit_seed=0,
 ):
     report, digest = load_report(source)
     expected = signature(report, parent, test)
@@ -511,6 +578,16 @@ def isolate(
                                 compound=compound,
                                 adaptive=adaptive,
                             )
+                            if audit_budget:
+                                result["status"] = "auditing_orders"
+                                save()
+                                result["audit"] = audit_orders(
+                                    result["permutations"],
+                                    result["challenge"],
+                                    audit_budget,
+                                    audit_seed,
+                                    trial,
+                                )
                         result["status"] = "confirmed"
     except (OSError, ValueError, TypeError, subprocess.SubprocessError) as exc:
         result.update(status="incomplete", error=str(exc))
@@ -562,7 +639,18 @@ def main():
         action="store_true",
         help="prioritize rule disagreements and uncovered truth patterns (up to seven cases)",
     )
+    parser.add_argument(
+        "--audit-budget",
+        type=int,
+        default=0,
+        help="additional trials for random unseen orders after adaptive selection",
+    )
+    parser.add_argument(
+        "--audit-seed", type=int, default=0, help="reproducible permutation sampling seed"
+    )
     args = parser.parse_args()
+    if args.audit_budget < 0 or (args.audit_budget and not args.adaptive_challenge):
+        parser.error("a positive audit budget requires --adaptive-challenge")
     if args.adaptive_challenge and not args.challenge_budget:
         parser.error("--adaptive-challenge requires --challenge-budget")
     if args.compound_rules and not args.challenge_budget:
@@ -595,6 +683,8 @@ def main():
             challenge_budget=args.challenge_budget,
             compound=args.compound_rules,
             adaptive=args.adaptive_challenge,
+            audit_budget=args.audit_budget,
+            audit_seed=args.audit_seed,
         )
     except (OSError, ValueError, TypeError, subprocess.SubprocessError) as exc:
         print(str(exc), file=sys.stderr)
@@ -607,6 +697,7 @@ def main():
                 "reduced_prefix": result.get("reduced_prefix"),
                 "order_controls": result.get("order_controls"),
                 "challenge": result.get("challenge"),
+                "audit": result.get("audit"),
                 "consistent_pairs": [
                     [pair["before"], pair["after"]]
                     for pair in result.get("permutations", {}).get("adjacent_contrasts", [])

@@ -749,3 +749,82 @@ class SubtestRecheckTests(unittest.TestCase):
                     step["rules_before"] == step["rules_after"] for step in mixed["selection_steps"]
                 )
             )
+
+    def test_audit_unseen_orders_finds_hidden_exception(self):
+        from scripts.isolate_test_order import audit_orders
+
+        discovery = {"orders": [{"order": list("abc")}], "seeds": [41, 42]}
+        challenge = {
+            "orders": [{"order": list("bac")}],
+            "rules": [{"before": "b", "after": "c", "status": "refuted"}],
+            "compound_rules": [
+                {"operator": "and", "conditions": [["a", "b"], ["b", "c"]], "status": "supported"}
+            ],
+        }
+        calls = []
+
+        def trial(order, seed):
+            calls.append(("".join(order), seed))
+            return "reproduced" if order == list("cab") else "passed"
+
+        report = audit_orders(discovery, challenge, 99, 7, trial)
+        self.assertEqual(report["population"], 4)
+        self.assertEqual(report["remaining"], 0)
+        self.assertEqual(report["trials"], 8)
+        self.assertCountEqual(
+            calls, [(o, s) for o in ("acb", "bca", "cab", "cba") for s in (41, 42)]
+        )
+        (rule,) = report["rules"]
+        self.assertEqual(rule["status"], "refuted")
+        self.assertNotIn("counterexamples_upper_95", rule)
+        (index,) = rule["counterexample_indices"]
+        self.assertEqual(report["orders"][index]["order"], list("cab"))
+        self.assertEqual(challenge["compound_rules"][0]["status"], "supported")
+
+    def test_audit_sampling_and_seed_disagreement(self):
+        from scripts.isolate_test_order import audit_orders
+
+        discovery = {"orders": [{"order": list("abc")}], "seeds": [41, 42]}
+        challenge = {"orders": [], "rules": [{"before": "a", "after": "b", "status": "supported"}]}
+
+        def trial(order, seed):
+            return "reproduced" if order.index("a") < order.index("b") else "passed"
+
+        first = audit_orders(discovery, challenge, 5, 8, trial)
+        self.assertEqual(first, audit_orders(discovery, challenge, 4, 8, trial) | {"budget": 5})
+        self.assertEqual(first["trials"], 4)
+        self.assertEqual(first["remaining"], 3)
+        self.assertEqual(first["rules"][0]["status"], "all_sampled_matched")
+        self.assertEqual(first["rules"][0]["counterexamples_upper_95"], 3)
+        mixed = audit_orders(
+            discovery, challenge, 4, 8, lambda order, seed: "passed" if seed == 41 else "reproduced"
+        )
+        self.assertEqual(mixed["rules"][0]["status"], "inconclusive")
+        self.assertNotIn("counterexamples_upper_95", mixed["rules"][0])
+
+    def test_audit_skips_without_evidence_or_capacity(self):
+        from scripts.isolate_test_order import audit_orders
+
+        discovery = {"orders": [{"order": list("ab")}], "seeds": [41, 42]}
+        challenge = {"orders": [], "rules": []}
+
+        def check(expected):
+            report = audit_orders(
+                discovery, challenge, 1, 0, lambda *_: self.fail("unexpected trial")
+            )
+            self.assertEqual(report["status"], expected)
+            self.assertEqual(report["trials"], 0)
+
+        check("no_supported_rules")
+        challenge["rules"].append({"before": "a", "after": "b", "status": "supported"})
+        check("insufficient_budget")
+        challenge["orders"].append({"order": list("ba")})
+        check("no_unseen_orders")
+
+    def test_missed_order_limit_exact_boundary(self):
+        from scripts.isolate_test_order import missed_order_limit
+
+        self.assertEqual(missed_order_limit(15, 6), 4)
+        self.assertEqual(missed_order_limit(20, 19), 1)
+        self.assertEqual(missed_order_limit(21, 20), 0)
+        self.assertEqual(missed_order_limit(5040, 5040), 0)
