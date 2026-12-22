@@ -1572,3 +1572,11 @@ active-retry-test:
 
 active-retry-evaluate:
 	PYTHONPATH=src:. .venv/bin/python scripts/evaluate_active_retry.py --training "$(GRASP_RETRY_OUTPUT)/training.json" --output "$(ACTIVE_RETRY_OUTPUT)"
+
+TACTILE_RETRY_OUTPUT ?= outputs/evaluations/tactile-retry
+.PHONY: tactile-retry-test tactile-retry-evaluate
+tactile-retry-test:
+	PYTHONPATH=src:. .venv/bin/python -m unittest discover -s tests/physics -p 'test_tactile_retry.py' -v
+
+tactile-retry-evaluate:
+	PYTHONPATH=src:. .venv/bin/python scripts/evaluate_tactile_retry.py --output "$(TACTILE_RETRY_OUTPUT)"

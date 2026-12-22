@@ -1,0 +1,97 @@
+{
+  "mujoco": "3.3.7",
+  "smooth": {
+    "regression": {
+      "cases": 16,
+      "initial": 0,
+      "eligible": 14,
+      "probed": 14,
+      "confirmed": 11,
+      "vision": 0,
+      "touch": 11,
+      "rescued": 11,
+      "lost": 0,
+      "max_displacement_mm": 0.4450111147542688,
+      "peak_normal_n": 14.419700871357001,
+      "max_error_mm": 4.745681950729496,
+      "mean_probe_seconds": 8.866000000001623
+    },
+    "clean": {
+      "cases": 24,
+      "initial": 0,
+      "eligible": 24,
+      "probed": 24,
+      "confirmed": 20,
+      "vision": 24,
+      "touch": 20,
+      "rescued": 0,
+      "lost": 4,
+      "max_displacement_mm": 0.3894515889952566,
+      "peak_normal_n": 17.671801106931685,
+      "max_error_mm": 4.690784691198879,
+      "mean_probe_seconds": 9.975166666668384
+    },
+    "shifted": {
+      "cases": 24,
+      "initial": 0,
+      "eligible": 24,
+      "probed": 24,
+      "confirmed": 20,
+      "vision": 1,
+      "touch": 20,
+      "rescued": 19,
+      "lost": 0,
+      "max_displacement_mm": 0.44491874202256165,
+      "peak_normal_n": 18.86644017250362,
+      "max_error_mm": 4.680561746551737,
+      "mean_probe_seconds": 9.213000000001715
+    }
+  },
+  "fast": {
+    "regression": {
+      "cases": 16,
+      "initial": 0,
+      "eligible": 14,
+      "probed": 14,
+      "confirmed": 14,
+      "vision": 0,
+      "touch": 14,
+      "rescued": 14,
+      "lost": 0,
+      "max_displacement_mm": 0.25812609464131714,
+      "peak_normal_n": 5.468454871705771,
+      "max_error_mm": 4.738728053508945,
+      "mean_probe_seconds": 10.607571428573584
+    },
+    "clean": {
+      "cases": 24,
+      "initial": 0,
+      "eligible": 24,
+      "probed": 24,
+      "confirmed": 22,
+      "vision": 24,
+      "touch": 22,
+      "rescued": 0,
+      "lost": 2,
+      "max_displacement_mm": 0.3366078063732268,
+      "peak_normal_n": 17.671801106931685,
+      "max_error_mm": 4.664580554048947,
+      "mean_probe_seconds": 10.602333333335233
+    },
+    "shifted": {
+      "cases": 24,
+      "initial": 0,
+      "eligible": 24,
+      "probed": 24,
+      "confirmed": 22,
+      "vision": 1,
+      "touch": 22,
+      "rescued": 21,
+      "lost": 0,
+      "max_displacement_mm": 0.4387767984162049,
+      "peak_normal_n": 18.86644017250362,
+      "max_error_mm": 4.65986218201353,
+      "mean_probe_seconds": 9.886250000001928
+    }
+  }
+}
